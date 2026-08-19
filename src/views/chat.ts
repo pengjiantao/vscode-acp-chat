@@ -184,6 +184,7 @@ export class ChatViewProvider
   private openSessions = new Map<string, SessionTab>();
   private pendingSessionCreations = new Map<string, Promise<SessionTab>>();
   private pendingSessionLoads = new Map<string, Promise<void>>();
+  private pendingForks = new Map<string, Promise<SessionTab>>();
   private activeSessionId: string | null = null;
   private activeAgentId: string = "default";
 
@@ -872,9 +873,178 @@ export class ChatViewProvider
     return createPromise;
   }
 
+  public async forkSession(sessionId?: string): Promise<SessionTab> {
+    const originalSessionId = sessionId || this.activeSessionId;
+    if (!originalSessionId || !this.openSessions.has(originalSessionId)) {
+      throw new Error("No session available to fork");
+    }
+
+    const originalTab = this.openSessions.get(originalSessionId)!;
+    const agentId = originalTab.agentId;
+
+    // Idle check
+    if (
+      this.generatingSessions.has(originalSessionId) ||
+      originalTab.isLoading ||
+      this.pendingSessionCreations.has(originalSessionId) ||
+      this.pendingSessionLoads.has(originalSessionId) ||
+      this.pendingForks.has(originalSessionId)
+    ) {
+      throw new Error("Session is busy, please wait until it is idle");
+    }
+
+    const client = this.agentPool.getExistingClient(agentId) || this.acpClient;
+    const caps = client?.getAgentCapabilities();
+    if (!caps?.sessionCapabilities?.fork) {
+      throw new Error("This agent does not support fork");
+    }
+
+    const tempSessionId = `pending-fork-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`;
+    const newTitle = `${originalTab.title} (fork)`;
+
+    const tempSessionTab: SessionTab = {
+      sessionId: tempSessionId,
+      agentId,
+      agentName: originalTab.agentName,
+      title: newTitle,
+      createdAt: Date.now(),
+      updatedAt: Date.now(),
+      isLoading: true,
+      loadingTitle: "Forking session...",
+    };
+
+    this.openSessions.set(tempSessionId, tempSessionTab);
+    this.activeSessionId = tempSessionId;
+    this.activeAgentId = agentId;
+
+    this.postMessage({
+      type: "sessionCreated",
+      session: tempSessionTab,
+    });
+
+    const forkPromise = (async (): Promise<SessionTab> => {
+      const cwd = getWorkspaceRoot();
+      try {
+        const forkClient = await withTimeout(
+          this.agentPool.getClient(agentId, cwd),
+          60000,
+          `Agent "${agentId}" connection timed out after 60s`
+        );
+
+        if (!this.openSessions.has(tempSessionId)) {
+          return tempSessionTab;
+        }
+
+        const response = await withTimeout(
+          forkClient.forkSession({
+            sessionId: originalSessionId,
+            cwd,
+          }),
+          60000,
+          `Agent "${agentId}" forkSession RPC timed out after 60s`
+        );
+
+        const newSessionId = response.sessionId;
+
+        if (!this.openSessions.has(tempSessionId)) {
+          const forkCaps = forkClient.getAgentCapabilities();
+          if (forkCaps?.sessionCapabilities?.close) {
+            try {
+              await forkClient.closeSession({ sessionId: newSessionId });
+            } catch {
+              // ignore
+            }
+          }
+          return tempSessionTab;
+        }
+
+        this.agentPool.registerSession(agentId, newSessionId);
+        await this.sessionManager.recordSession(
+          agentId,
+          newSessionId,
+          cwd,
+          newTitle
+        );
+
+        const realSessionTab: SessionTab = {
+          sessionId: newSessionId,
+          agentId,
+          agentName: forkClient.getAgentName() || originalTab.agentName,
+          title: newTitle,
+          createdAt: tempSessionTab.createdAt,
+          updatedAt: Date.now(),
+          isLoading: false,
+        };
+
+        // Preserve tab order: replace temp entry in-place rather than delete+set (which would move tab to end)
+        const updatedOpenSessions = new Map<string, SessionTab>();
+        for (const [sid, tab] of this.openSessions.entries()) {
+          if (sid === tempSessionId) {
+            updatedOpenSessions.set(newSessionId, realSessionTab);
+          } else {
+            updatedOpenSessions.set(sid, tab);
+          }
+        }
+        this.openSessions = updatedOpenSessions;
+
+        if (this.activeSessionId === tempSessionId) {
+          this.activeSessionId = newSessionId;
+        }
+
+        this.postMessage({
+          type: "sessionIdChanged",
+          oldSessionId: tempSessionId,
+          newSessionId,
+          session: realSessionTab,
+        });
+
+        await this.restoreSessionPreferences(agentId, newSessionId);
+        this.sendSessionMetadata(agentId, newSessionId);
+        this.sendContextUsage(agentId, newSessionId);
+        this.documentSyncManager.syncCapabilities();
+
+        return realSessionTab;
+      } catch (error) {
+        if (!this.openSessions.has(tempSessionId)) {
+          return tempSessionTab;
+        }
+        console.error("[Chat] Failed to fork session:", error);
+        const errorMessage =
+          error instanceof Error ? error.message : JSON.stringify(error);
+        const tab = this.openSessions.get(tempSessionId);
+        if (tab) {
+          tab.isLoading = false;
+          tab.error = errorMessage;
+        }
+        this.postMessage({
+          type: "sessionLoadFailed",
+          sessionId: tempSessionId,
+          error: errorMessage,
+          agentId,
+        });
+        this.postMessage({
+          type: "error",
+          text: `Failed to fork session: ${errorMessage}`,
+          agentId,
+          sessionId: tempSessionId,
+        });
+        throw error;
+      } finally {
+        this.pendingForks.delete(tempSessionId);
+        this.pendingForks.delete(originalSessionId);
+      }
+    })();
+
+    this.pendingForks.set(tempSessionId, forkPromise);
+    // Also track original id to block concurrent fork on same session
+    this.pendingForks.set(originalSessionId, forkPromise);
+    return forkPromise;
+  }
+
   public async closeSession(agentId: string, sessionId: string): Promise<void> {
     this.pendingSessionCreations.delete(sessionId);
     this.pendingSessionLoads.delete(sessionId);
+    this.pendingForks.delete(sessionId);
 
     // Capture the closing tab's agent up-front so we can reuse it later if this
     // close leaves the panel with no tabs.

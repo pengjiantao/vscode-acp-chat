@@ -252,6 +252,19 @@ export function activate(context: vscode.ExtensionContext) {
     )
   );
 
+  // Fork active session
+  context.subscriptions.push(
+    vscode.commands.registerCommand("vscode-acp-chat.forkSession", async () => {
+      if (!chatProvider) return;
+      try {
+        await chatProvider.forkSession();
+      } catch (error) {
+        const message = error instanceof Error ? error.message : String(error);
+        vscode.window.showInformationMessage(message);
+      }
+    })
+  );
+
   // Select AI agent and start a session
   context.subscriptions.push(
     vscode.commands.registerCommand("vscode-acp-chat.selectAgent", async () => {

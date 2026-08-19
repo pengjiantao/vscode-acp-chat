@@ -39,6 +39,8 @@ import {
   type DeleteSessionResponse,
   type CloseSessionRequest,
   type CloseSessionResponse,
+  type ForkSessionRequest,
+  type ForkSessionResponse,
   type McpServer,
   type McpCapabilities,
   type DidOpenDocumentNotification,
@@ -994,6 +996,68 @@ export class ACPClient {
     if (params.sessionId) {
       this.sessionMetadataMap.delete(params.sessionId);
     }
+
+    return response;
+  }
+
+  /**
+   * Fork an existing session via the ACP `session/fork` method.
+   *
+   * Creates a new independent session with the same conversation context as the
+   * original. Only available if the agent advertises `sessionCapabilities.fork`.
+   *
+   * @throws If not connected or agent doesn't support `session/fork`.
+   */
+  async forkSession(params: {
+    sessionId: string;
+    cwd: string;
+  }): Promise<ForkSessionResponse> {
+    if (!this.agentCtx) {
+      throw new Error("Not connected");
+    }
+
+    if (!this.agentCapabilities?.sessionCapabilities?.fork) {
+      throw new Error(
+        `Agent "${this.agentConfig.name}" does not support the "fork" capability`
+      );
+    }
+
+    const request: ForkSessionRequest = {
+      sessionId: params.sessionId,
+      cwd: params.cwd,
+      mcpServers: this.filterAndConvertMcpServers(
+        this.mcpServerConfigs,
+        this.agentCapabilities?.mcpCapabilities
+      ),
+    };
+
+    const response = (await this.agentCtx.request(
+      acp.methods.agent.session.fork,
+      request
+    )) as ForkSessionResponse;
+
+    // Populate metadata for the new forked session, mirroring newSession logic
+    let models: SessionModelState | null = null;
+    let modes: SessionModeState | null = null;
+    let genericConfigOptions: GenericConfigOption[] = [];
+
+    if (response.configOptions) {
+      const converted = extractConfigOptions(response.configOptions);
+      models = converted.models;
+      modes = converted.modes;
+      genericConfigOptions = converted.generic;
+    }
+
+    modes =
+      modes ?? (response as { modes?: SessionModeState | null }).modes ?? null;
+
+    this.sessionMetadataMap.set(response.sessionId, {
+      modes,
+      models,
+      genericConfigOptions,
+      commands: this.pendingCommands,
+    });
+    this.pendingCommands = null;
 
     return response;
   }

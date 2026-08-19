@@ -85,6 +85,12 @@
         "icon": "$(trash)"
       },
       {
+        "command": "vscode-acp-chat.forkSession",
+        "title": "Fork Session",
+        "category": "ACP",
+        "icon": "$(repo-forked)"
+      },
+      {
         "command": "vscode-acp-chat.selectAgent",
         "title": "Select Agent",
         "category": "ACP",
@@ -269,6 +275,11 @@
           "command": "vscode-acp-chat.loadHistory",
           "when": "view == vscode-acp-chat.chatView",
           "group": "navigation@3"
+        },
+        {
+          "command": "vscode-acp-chat.forkSession",
+          "when": "view == vscode-acp-chat.chatView",
+          "group": "navigation@4"
         }
       ],
       "commandPalette": [
@@ -290,6 +301,10 @@
         },
         {
           "command": "vscode-acp-chat.deleteHistorySession",
+          "when": "true"
+        },
+        {
+          "command": "vscode-acp-chat.forkSession",
           "when": "true"
         }
       ]
