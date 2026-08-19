@@ -136,8 +136,18 @@ suite("TabBarComponent Test Suite", () => {
     assert.strictEqual(selected, "s2");
   });
 
-  test("clicking close button calls onTabClose", () => {
-    let closed = "";
+  test("clicking close button sends closeSession message", () => {
+    const sentMessages: ExtensionMessage[] = [];
+    const vscode: VsCodeApi = {
+      postMessage: (msg: any) => sentMessages.push(msg),
+      getState: () => undefined,
+      setState: (s) => s,
+    };
+    const ctxWithSpy: WebviewContext = {
+      ...ctx,
+      vscode,
+    };
+
     const tabs: SessionTab[] = [
       {
         sessionId: "s1",
@@ -147,11 +157,7 @@ suite("TabBarComponent Test Suite", () => {
       },
     ];
 
-    const tabBar = new TabBarComponent(ctx, {
-      onTabClose: (sessionId) => {
-        closed = sessionId;
-      },
-    });
+    const tabBar = new TabBarComponent(ctxWithSpy, {});
     tabBar.setSessions(tabs, "s1");
 
     const closeBtn =
@@ -159,7 +165,10 @@ suite("TabBarComponent Test Suite", () => {
     assert.ok(closeBtn);
     closeBtn.click();
 
-    assert.strictEqual(closed, "s1");
+    assert.strictEqual(sentMessages.length, 1);
+    assert.strictEqual(sentMessages[0].type, "closeSession");
+    assert.strictEqual((sentMessages[0] as any).sessionId, "s1");
+    assert.strictEqual((sentMessages[0] as any).agentId, "gemini");
   });
 
   test("hides more button by default when not overflowing", () => {
@@ -209,8 +218,18 @@ suite("TabBarComponent Test Suite", () => {
     assert.strictEqual(scrollLeft, 50);
   });
 
-  test("more button click triggers onMoreClick callback", () => {
-    let moreClicked = false;
+  test("more button click sends showOpenSessions message", () => {
+    const sentMessages: ExtensionMessage[] = [];
+    const vscode: VsCodeApi = {
+      postMessage: (msg: any) => sentMessages.push(msg),
+      getState: () => undefined,
+      setState: (s) => s,
+    };
+    const ctxWithSpy: WebviewContext = {
+      ...ctx,
+      vscode,
+    };
+
     const tabs: SessionTab[] = [
       {
         sessionId: "s1",
@@ -226,11 +245,7 @@ suite("TabBarComponent Test Suite", () => {
       },
     ];
 
-    const tabBar = new TabBarComponent(ctx, {
-      onMoreClick: () => {
-        moreClicked = true;
-      },
-    });
+    const tabBar = new TabBarComponent(ctxWithSpy, {});
     tabBar.setSessions(tabs, "s1");
 
     const moreBtn =
@@ -239,7 +254,8 @@ suite("TabBarComponent Test Suite", () => {
     assert.ok(moreBtn.innerHTML.includes("codicon-ellipsis"));
     moreBtn.click();
 
-    assert.strictEqual(moreClicked, true);
+    assert.strictEqual(sentMessages.length, 1);
+    assert.strictEqual(sentMessages[0].type, "showOpenSessions");
   });
 
   test("updates generating indicator on updateSession", () => {
@@ -321,13 +337,9 @@ suite("TabBarComponent Test Suite", () => {
 
   test("handles sessionCreated and sessionClosed messages", () => {
     let selectedSession = "";
-    let closedNotification = "";
     const tabBar = new TabBarComponent(ctx, {
       onTabSelect: (sessionId) => {
         selectedSession = sessionId;
-      },
-      onSessionClosedNotification: (sessionId) => {
-        closedNotification = sessionId;
       },
     });
 
@@ -358,7 +370,6 @@ suite("TabBarComponent Test Suite", () => {
       .getHandlers("sessionClosed")
       .forEach((h) => h.handleMessage(closedMsg));
 
-    assert.strictEqual(closedNotification, "s1");
     assert.strictEqual(
       tabBar.containerEl.querySelectorAll(".tab-item").length,
       0

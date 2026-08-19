@@ -4,9 +4,6 @@ import type { MessageHandler } from "../message-router";
 
 export interface TabBarOptions {
   onTabSelect?: (sessionId: string, agentId: string) => void;
-  onTabClose?: (sessionId: string, agentId: string) => void;
-  onSessionClosedNotification?: (sessionId: string) => void;
-  onMoreClick?: () => void;
 }
 
 const OVERFLOW_TOLERANCE_PX = 2;
@@ -213,7 +210,6 @@ export class TabBarComponent implements MessageHandler {
               isLoading: s.isLoading,
             }));
           this.setSessions(tabs, this.activeSessionId);
-          this.options.onSessionClosedNotification?.(msg.sessionId);
         }
         return;
       }
@@ -246,7 +242,7 @@ export class TabBarComponent implements MessageHandler {
     // More button click triggers quick select
     this.moreBtn.addEventListener("click", (e) => {
       e.stopPropagation();
-      this.options.onMoreClick?.();
+      this.ctx.vscode.postMessage({ type: "showOpenSessions" });
     });
 
     // Resize observer for overflow detection
@@ -370,7 +366,11 @@ export class TabBarComponent implements MessageHandler {
     closeBtn.setAttribute("aria-label", "Close Session");
     closeBtn.addEventListener("click", (e) => {
       e.stopPropagation();
-      this.options.onTabClose?.(session.sessionId, session.agentId);
+      this.ctx.vscode.postMessage({
+        type: "closeSession",
+        sessionId: session.sessionId,
+        agentId: session.agentId,
+      });
     });
     tab.appendChild(closeBtn);
 
@@ -385,7 +385,11 @@ export class TabBarComponent implements MessageHandler {
     tab.addEventListener("auxclick", (e: MouseEvent) => {
       if (e.button === 1) {
         e.preventDefault();
-        this.options.onTabClose?.(session.sessionId, session.agentId);
+        this.ctx.vscode.postMessage({
+          type: "closeSession",
+          sessionId: session.sessionId,
+          agentId: session.agentId,
+        });
       }
     });
 

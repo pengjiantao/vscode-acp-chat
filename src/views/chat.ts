@@ -1113,6 +1113,13 @@ export class ChatViewProvider
     agentId: string,
     sessionId: string
   ): Promise<void> {
+    // 1. Cancel if the session is currently running
+    if (this.generatingSessions.has(sessionId)) {
+      await this.agentPool.cancelSession(agentId, sessionId);
+      this.generatingSessions.delete(sessionId);
+    }
+
+    // 2. Delete session on the agent side (if supported)
     const client = this.agentPool.getExistingClient(agentId);
     if (client && client.isConnected()) {
       const caps = client.getAgentCapabilities();
@@ -1124,6 +1131,50 @@ export class ChatViewProvider
         }
       }
     }
+
+    // 3. Unregister session from agent pool
+    this.agentPool.unregisterSession(agentId, sessionId);
+
+    // 4. If the session is open, clean up UI state
+    const closingTab = this.openSessions.get(sessionId);
+    if (closingTab) {
+      this.openSessions.delete(sessionId);
+      this.userMessageBuffers.delete(sessionId);
+
+      // Send sessionClosed message to webview
+      this.postMessage({
+        type: "sessionClosed",
+        sessionId,
+        agentId,
+      });
+
+      // If the deleted session was active, switch to another one
+      if (this.activeSessionId === sessionId) {
+        const remaining = Array.from(this.openSessions.values());
+        if (remaining.length > 0) {
+          const next = remaining[remaining.length - 1];
+          this.activeSessionId = next.sessionId;
+          this.activeAgentId = next.agentId;
+          this.postMessage({
+            type: "activeSessionChanged",
+            sessionId: next.sessionId,
+          });
+          this.sendSessionMetadata(this.activeAgentId, this.activeSessionId);
+          this.sendContextUsage(this.activeAgentId, this.activeSessionId);
+        } else {
+          this.activeSessionId = null;
+        }
+      }
+
+      // If no open sessions remain, auto-create a replacement
+      if (this.openSessions.size === 0) {
+        void this.createNewSession(agentId).catch((err) => {
+          console.error("[Chat] Failed to auto-create replacement:", err);
+        });
+      }
+    }
+
+    // 5. Delete session from storage
     await this.sessionManager.deleteSession(agentId, sessionId);
   }
 

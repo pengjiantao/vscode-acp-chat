@@ -88,17 +88,6 @@ export class WebviewController implements MessageHandler {
           agentId,
         });
       },
-      onTabClose: (sessionId, agentId) => {
-        this.closeSession(sessionId, agentId);
-      },
-      onSessionClosedNotification: (sessionId) => {
-        this.messageList.removeSession(sessionId);
-      },
-      onMoreClick: () => {
-        this.ctx.vscode.postMessage({
-          type: "showOpenSessions",
-        });
-      },
     });
 
     // Insert tab bar at the top of the body
@@ -226,41 +215,6 @@ export class WebviewController implements MessageHandler {
     this.inputPanel.adjustHeight();
   }
 
-  closeSession(sessionId: string, agentId: string): void {
-    this.ctx.vscode.postMessage({
-      type: "closeSession",
-      sessionId,
-      agentId,
-    });
-
-    this.sessionStore.remove(sessionId);
-    this.messageList.removeSession(sessionId);
-
-    const remaining = this.sessionStore.getAll();
-    const tabs: SessionTab[] = remaining.map((s) => ({
-      sessionId: s.sessionId,
-      agentId: s.agentId,
-      agentName: s.agentName,
-      title: s.title,
-      isGenerating: s.isGenerating,
-    }));
-
-    if (this.activeSessionId === sessionId) {
-      if (remaining.length > 0) {
-        const next = remaining[remaining.length - 1];
-        this.tabBar.setSessions(tabs, next.sessionId);
-        this.switchActiveSession(next.sessionId);
-      } else {
-        this.activeSessionId = null;
-        this.sessionStore.setActiveSessionId(null);
-        this.tabBar.setSessions([], null);
-        this.resetChatState();
-      }
-    } else {
-      this.tabBar.setSessions(tabs, this.activeSessionId);
-    }
-  }
-
   // -------------------------------------------------------------------
   // MessageHandler — unified synchronous dispatch
   // -------------------------------------------------------------------
@@ -381,6 +335,38 @@ export class WebviewController implements MessageHandler {
               this.inputPanel.setPlaceholder(msg.session.agentName);
             }
             this.inputPanel.setLoading(msg.session?.isLoading ?? false);
+          }
+        }
+        return;
+
+      case "sessionClosed":
+        if (msg.sessionId) {
+          this.sessionStore.remove(msg.sessionId);
+          this.messageList.removeSession(msg.sessionId);
+
+          const remaining = this.sessionStore.getAll();
+          const tabs: SessionTab[] = remaining.map((s) => ({
+            sessionId: s.sessionId,
+            agentId: s.agentId,
+            agentName: s.agentName,
+            title: s.title,
+            isGenerating: s.isGenerating,
+            isLoading: s.isLoading,
+          }));
+
+          if (this.activeSessionId === msg.sessionId) {
+            if (remaining.length > 0) {
+              const next = remaining[remaining.length - 1];
+              this.tabBar.setSessions(tabs, next.sessionId);
+              this.switchActiveSession(next.sessionId);
+            } else {
+              this.activeSessionId = null;
+              this.sessionStore.setActiveSessionId(null);
+              this.tabBar.setSessions([], null);
+              this.resetChatState();
+            }
+          } else {
+            this.tabBar.setSessions(tabs, this.activeSessionId);
           }
         }
         return;
