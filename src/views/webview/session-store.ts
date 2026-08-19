@@ -191,6 +191,39 @@ export class SessionStore {
       };
     }
 
+    // Unified clear for fork: wipe transcript + auxiliary state.
+    // The host sends `isLoading:true` / `loadingTitle:"Forking session..."`
+    // when the fork tab must keep its placeholder until the optional
+    // `loadSession` replay finishes. A partial fork replay may have already
+    // cleared `isLoading` via an earlier chunk, so we restore it here.
+    if (msg.type === "sessionClear" && msg.sessionId) {
+      const target = msg.sessionId;
+      const s = this.sessions.get(target);
+      if (s) {
+        s.isGenerating = false;
+        s.plan = null;
+        s.planMsg = undefined;
+        s.diffChanges = [];
+        s.contextUsage = null;
+        s.contextUsageMsg = undefined;
+        s.metadataMsg = undefined;
+        const keys: string[] = [
+          "isGenerating",
+          "plan",
+          "diffChanges",
+          "contextUsage",
+        ];
+        if (msg.isLoading !== undefined) {
+          s.isLoading = msg.isLoading;
+          if (msg.loadingTitle !== undefined) s.loadingTitle = msg.loadingTitle;
+          keys.push("isLoading");
+        }
+        this.notify(target, s, keys);
+        return { targetSessionId: target, changedKeys: keys };
+      }
+      return { targetSessionId: target, changedKeys: [] };
+    }
+
     const targetSessionId = msg.sessionId || this.activeSessionId || null;
     const changedKeys: string[] = [];
 

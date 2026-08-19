@@ -124,6 +124,7 @@ export class MessageListComponent implements MessageHandler {
         "sessionIdChanged",
         "sessionLoaded",
         "sessionLoadFailed",
+        "sessionClear",
       ],
       this
     );
@@ -239,15 +240,110 @@ export class MessageListComponent implements MessageHandler {
     }
   }
 
+  /**
+   * Unified clear for fork: wipe transcript but optionally keep the loading
+   * placeholder. The host sends `sessionClear` with `isLoading:true` when the
+   * fork tab must stay in "Forking session..." until the optional `loadSession`
+   * replay finishes. A preceding partial fork replay may have already hidden
+   * the placeholder via `hideLoading`, so we must be able to re-create it.
+   */
+  clearSessionMessages(
+    sessionId: string,
+    keepLoading?: boolean,
+    loadingTitle?: string
+  ): void {
+    const state = this.sessionStates.get(sessionId);
+    if (!state) return;
+    const placeholder = state.loadingPlaceholderEl;
+    const wasLoading = state.isLoading;
+    const shouldKeep = keepLoading ?? wasLoading;
+    state.containerEl.innerHTML = "";
+    if (shouldKeep) {
+      // Re-use the existing placeholder if we have one, otherwise create a
+      // fresh one via `showLoading`. This covers the case where a partial
+      // fork replay hid the placeholder before the unified clear.
+      if (placeholder) {
+        state.loadingPlaceholderEl = placeholder;
+        state.containerEl.appendChild(placeholder);
+        if (loadingTitle) {
+          const text = placeholder.querySelector<HTMLElement>(
+            ".session-loading-text"
+          );
+          if (text) text.textContent = loadingTitle;
+        }
+        state.isLoading = true;
+      } else {
+        // No placeholder to preserve — create one. Use the title supplied by
+        // the host (fork) or the default.
+        state.isLoading = true;
+        const title = loadingTitle || "Forking session...";
+        // `showLoading` will set isLoading and append a new placeholder; we
+        // have already cleared the container, so just delegate.
+        // Avoid double-clear: temporarily clear the reference so showLoading
+        // creates a new element.
+        state.loadingPlaceholderEl = null;
+        this.showLoading(sessionId, title);
+        // `showLoading` already appended; `state` now has the new placeholder.
+      }
+    } else {
+      state.loadingPlaceholderEl = null;
+      state.isLoading = false;
+    }
+    this.resetStreams(state);
+    state.elicitationBlocks.clear();
+    state.isGenerating = false;
+    if (sessionId === (this.activeSessionId || "default")) {
+      this.hideTypingIndicator();
+      this.updateViewState();
+    }
+  }
+
   // -------------------------------------------------------------------
   // MessageHandler
   // -------------------------------------------------------------------
 
+  /**
+   * Handle extension → webview messages for the transcript surface.
+   *
+   * `sessionIdChanged` is the pivot for `createNewSession` / `forkSession`.
+   * Fork uses a two-phase flow to unify heterogeneous agent replay:
+   *  1) `forkSession` RPC creates `newSessionId` but agents differ — opencode
+   *     replays the last N chunks, others replay nothing.
+   *  2) Host wipes the new tab with `sessionClear` then, if the agent
+   *     advertises `loadSession`, reloads the full history. Until that reload
+   *     finishes the tab must keep the "Forking session..." placeholder.
+   *
+   * This branch therefore distinguishes:
+   *  - `shouldKeepLoading === true` (fork + pending load): migrate the DOM
+   *    container, preserve `loadingPlaceholderEl` and `isLoading`, and only
+   *    refresh the title text. `hideLoading` is deliberately NOT called — the
+   *    placeholder will be dismissed later by `sessionLoaded` / `sessionClear`
+   *    → `sessionLoaded` or the first real chunk. View state is refreshed
+   *    without hiding so the welcome view stays hidden.
+   *  - `shouldKeepLoading === false` (normal new-session / fork without load):
+   *    migrate then `hideLoading` which removes the placeholder, clears
+   *    `isLoading`, and updates the welcome view. This restores the previous
+   *    behaviour for non-fork flows.
+   *
+   * Ordering matters: the DOM migration must happen before `activeSessionId`
+   * is updated, but `hideLoading` / `updateViewState` must run after the
+   * active id has switched so they target the new session. `state` may be
+   * absent if the webview was reloaded — in that case we only update the
+   * active id and let `hideLoading` no-op.
+   */
   handleMessage(msg: ExtensionMessage): boolean | void {
     if (msg.type === "sessionIdChanged") {
       if (msg.oldSessionId && msg.newSessionId) {
         const state = this.sessionStates.get(msg.oldSessionId);
+        // `isLoading:true` signals that the host will keep the Forking
+        // placeholder until the optional `loadSession` replay finishes.
+        // See `ChatViewProvider.forkSession` → unified clear → conditional load.
+        const shouldKeepLoading = msg.session?.isLoading === true;
         if (state) {
+          // Migrate the existing DOM container (which already holds the
+          // "Forking session..." placeholder created for the pending tab) to
+          // the real id. Preserve tab order by re-inserting under the new key
+          // and drop any stale container that might collide on the new id.
           state.sessionId = msg.newSessionId;
           state.containerEl.setAttribute("data-session-id", msg.newSessionId);
           this.sessionStates.delete(msg.oldSessionId);
@@ -256,11 +352,35 @@ export class MessageListComponent implements MessageHandler {
             existing.containerEl.remove();
           }
           this.sessionStates.set(msg.newSessionId, state);
+          if (shouldKeepLoading) {
+            // Keep the placeholder — `clearSessionMessages` and later
+            // `sessionLoaded` are responsible for dismissing it.
+            state.isLoading = true;
+            if (msg.session?.loadingTitle && state.loadingPlaceholderEl) {
+              const text =
+                state.loadingPlaceholderEl.querySelector<HTMLElement>(
+                  ".session-loading-text"
+                );
+              if (text) text.textContent = msg.session.loadingTitle;
+            }
+          }
         }
         if (this.activeSessionId === msg.oldSessionId) {
           this.activeSessionId = msg.newSessionId;
         }
-        this.hideLoading(msg.newSessionId);
+        if (shouldKeepLoading) {
+          // Placeholder stays; just ensure view state reflects the migrated
+          // container (welcome remains hidden while loading).
+          if (
+            state &&
+            state.sessionId === (this.activeSessionId || "default")
+          ) {
+            this.updateViewState();
+          }
+        } else {
+          // Normal completion — placeholder is no longer needed.
+          this.hideLoading(msg.newSessionId);
+        }
       }
       return;
     }
@@ -272,6 +392,16 @@ export class MessageListComponent implements MessageHandler {
           msg.session.loadingTitle || "Starting agent..."
         );
       }
+      return;
+    }
+
+    if (msg.type === "sessionClear") {
+      const target = msg.sessionId || this.activeSessionId || "default";
+      this.clearSessionMessages(
+        target,
+        msg.isLoading ?? undefined,
+        msg.loadingTitle
+      );
       return;
     }
 

@@ -441,6 +441,21 @@ export class WebviewController implements MessageHandler {
           this.inputPanel.setAvailableCommands(msg.commands);
         }
         return;
+
+      case "sessionClear":
+        // Host has cleared the fork session transcript; auxiliary panels will be
+        // synced via SessionStore changedKeys, but ensure active view is reset
+        // even if the clear arrived for a background session that later becomes active.
+        if (msg.sessionId === this.activeSessionId) {
+          this.auxiliaryPanels.hidePlan();
+          this.auxiliaryPanels.clearDiff();
+          this.sessionToolbar.updateContextUsage({
+            type: "contextUsage",
+            used: null,
+            size: null,
+          });
+        }
+        return;
     }
   }
 

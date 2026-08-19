@@ -973,7 +973,8 @@ export class ChatViewProvider
           title: newTitle,
           createdAt: tempSessionTab.createdAt,
           updatedAt: Date.now(),
-          isLoading: false,
+          isLoading: true,
+          loadingTitle: "Forking session...",
         };
 
         // Preserve tab order: replace temp entry in-place rather than delete+set (which would move tab to end)
@@ -998,10 +999,66 @@ export class ChatViewProvider
           session: realSessionTab,
         });
 
-        await this.restoreSessionPreferences(agentId, newSessionId);
-        this.sendSessionMetadata(agentId, newSessionId);
-        this.sendContextUsage(agentId, newSessionId);
-        this.documentSyncManager.syncCapabilities();
+        // Unified clear: wipe frontend transcript + auxiliary state before optional reload.
+        // Keep "Forking session..." loading until load completes. We pass
+        // isLoading/loadingTitle so the webview can re-create the placeholder
+        // even if a partial fork replay had already hidden it.
+        await this.sessionUpdateNotifier.waitForIdle();
+        this.clearSessionTransientState(newSessionId);
+        this.postMessage({
+          type: "sessionClear",
+          sessionId: newSessionId,
+          isLoading: true,
+          loadingTitle: "Forking session...",
+        });
+        // Ensure the clear is delivered before any loadSession replay chunks
+        await this.webviewPostNotifier.waitForIdle();
+
+        const supportsLoad = !!forkClient.getAgentCapabilities()?.loadSession;
+        if (!supportsLoad) {
+          // No load capability: keep the fork empty but hide the Forking placeholder
+          realSessionTab.isLoading = false;
+          this.postMessage({
+            type: "sessionLoaded",
+            sessionId: newSessionId,
+            agentId,
+          });
+          await this.restoreSessionPreferences(agentId, newSessionId);
+          this.sendSessionMetadata(agentId, newSessionId);
+          this.sendContextUsage(agentId, newSessionId);
+          this.documentSyncManager.syncCapabilities();
+          return realSessionTab;
+        }
+
+        // Full reload via loadSession for unified experience.
+        // Track as a pendingSessionLoad so closeSession can cancel the replay
+        // if the user closes the new fork tab while history is streaming.
+        const loadPromiseForFork = this.performSessionLoad({
+          agentId,
+          sessionId: newSessionId,
+          sessionTab: realSessionTab,
+          client: forkClient,
+          cwd,
+          loadErrorMessage: "[Chat] Failed to load fork session:",
+        });
+        this.pendingSessionLoads.set(newSessionId, loadPromiseForFork);
+        try {
+          await loadPromiseForFork;
+        } finally {
+          this.pendingSessionLoads.delete(newSessionId);
+        }
+
+        // `performSessionLoad` already posted `sessionLoaded`/`streamEnd` and an
+        // initial `sendSessionMetadata`. We restore per-agent preferences here
+        // (mode/model/config) which may mutate the metadata, so we re-send it
+        // once more to ensure the webview reflects the restored state. The
+        // double send is intentional and idempotent.
+        if (this.openSessions.has(newSessionId)) {
+          await this.restoreSessionPreferences(agentId, newSessionId);
+          this.sendSessionMetadata(agentId, newSessionId);
+          this.sendContextUsage(agentId, newSessionId);
+          this.documentSyncManager.syncCapabilities();
+        }
 
         return realSessionTab;
       } catch (error) {
@@ -1185,8 +1242,9 @@ export class ChatViewProvider
 
     const loadPromise = (async (): Promise<void> => {
       const cwd = getWorkspaceRoot();
+      let client: import("../acp/client").ACPClient | null = null;
       try {
-        const client = await withTimeout(
+        client = await withTimeout(
           this.agentPool.getClient(targetAgentId, cwd),
           60000,
           `Agent "${targetAgentId}" connection timed out after 60s`
@@ -1194,66 +1252,21 @@ export class ChatViewProvider
         if (!this.openSessions.has(sessionId)) {
           return;
         }
-
-        this.agentPool.registerSession(targetAgentId, sessionId);
-
-        if (
-          client.getAgentName() &&
-          client.getAgentName() !== sessionTab.agentName
-        ) {
-          sessionTab.agentName = client.getAgentName();
-          if (this.openSessions.has(sessionId)) {
-            this.postMessage({
-              type: "sessionUpdated",
-              sessionId,
-              agentName: sessionTab.agentName,
-            });
-          }
-        }
-
-        await withTimeout(
-          client.loadSession({ sessionId, cwd }),
-          60000,
-          `Agent "${targetAgentId}" loadSession RPC timed out after 60s`
-        );
-        await this.sessionUpdateNotifier.waitForIdle();
-        this.flushUserMessageBuffer(sessionId);
-
-        // If tab was closed while loadSession was running, clean up agent session and exit
-        if (!this.openSessions.has(sessionId)) {
-          this.agentPool.unregisterSession(targetAgentId, sessionId);
-          const caps = client.getAgentCapabilities();
-          if (caps?.sessionCapabilities?.close) {
-            try {
-              await client.closeSession({ sessionId });
-            } catch {
-              // ignore
-            }
-          }
-          return;
-        }
-
-        sessionTab.isLoading = false;
-        this.postMessage({
-          type: "sessionLoaded",
-          sessionId,
-          agentId: targetAgentId,
-        });
-        this.postMessage({
-          type: "streamEnd",
-          stopReason: "history_load",
+        await this.performSessionLoad({
           agentId: targetAgentId,
           sessionId,
+          sessionTab,
+          client,
+          cwd,
+          loadErrorMessage: "[Chat] Failed to load history session:",
         });
-        this.sendSessionMetadata(targetAgentId, sessionId);
-        this.documentSyncManager.syncCapabilities();
       } catch (error) {
-        // If tab was closed while loading, clean up and do not post errors to webview
+        // getClient failure (timeout) is not handled by performSessionLoad
         if (!this.openSessions.has(sessionId)) {
-          this.agentPool.unregisterSession(targetAgentId, sessionId);
+          if (client)
+            this.agentPool.unregisterSession(targetAgentId, sessionId);
           return;
         }
-
         console.error("[Chat] Failed to load history session:", error);
         const errorMessage =
           error instanceof Error ? error.message : JSON.stringify(error);
@@ -1377,6 +1390,124 @@ export class ChatViewProvider
 
   public getSupportsDeleteSession(): boolean {
     return this.sessionManager.supportsDeleteSession;
+  }
+
+  /**
+   * Clear transient per-session buffers for a fork target.
+   *
+   * The host keeps `userMessageBuffers` and `toolCalls` in memory to stitch
+   * streamed chunks. After a `forkSession` the new tab inherits no history
+   * until the optional `loadSession` replay; any partial fork replay that may
+   * have been queued must be discarded. We delete the buffer for `sessionId`
+   * (O(1)) and scan `toolCalls` (O(n) over active tools). `toolCalls` is
+   * bounded to the handful of concurrent tools for that session, so the scan
+   * is negligible; a per-session index would be overkill.
+   */
+  private clearSessionTransientState(sessionId: string): void {
+    this.userMessageBuffers.delete(sessionId);
+    for (const [toolCallId, state] of this.toolCalls.entries()) {
+      if (state.sessionId === sessionId) {
+        this.toolCalls.delete(toolCallId);
+      }
+    }
+  }
+
+  /**
+   * Shared loadSession pipeline for an already-created tab.
+   * The caller must have already created `sessionTab` in `openSessions` with `isLoading:true`
+   * and posted `sessionCreated` / `sessionIdChanged` as needed.
+   * This helper performs: register, optional agentName sync, loadSession RPC, waitForIdle,
+   * flush, and success/failure posting. It is reused by `loadHistorySession` and `forkSession`.
+   */
+  private async performSessionLoad(params: {
+    agentId: string;
+    sessionId: string;
+    sessionTab: SessionTab;
+    client: ACPClient;
+    cwd: string;
+    loadErrorMessage: string;
+  }): Promise<void> {
+    const { agentId, sessionId, sessionTab, client, cwd, loadErrorMessage } =
+      params;
+
+    if (!this.openSessions.has(sessionId)) {
+      return;
+    }
+
+    this.agentPool.registerSession(agentId, sessionId);
+
+    if (
+      client.getAgentName() &&
+      client.getAgentName() !== sessionTab.agentName
+    ) {
+      sessionTab.agentName = client.getAgentName();
+      if (this.openSessions.has(sessionId)) {
+        this.postMessage({
+          type: "sessionUpdated",
+          sessionId,
+          agentName: sessionTab.agentName,
+        });
+      }
+    }
+
+    try {
+      await withTimeout(
+        client.loadSession({ sessionId, cwd }),
+        60000,
+        `Agent "${agentId}" loadSession RPC timed out after 60s`
+      );
+      await this.sessionUpdateNotifier.waitForIdle();
+      this.flushUserMessageBuffer(sessionId);
+
+      if (!this.openSessions.has(sessionId)) {
+        this.agentPool.unregisterSession(agentId, sessionId);
+        const caps = client.getAgentCapabilities();
+        if (caps?.sessionCapabilities?.close) {
+          try {
+            await client.closeSession({ sessionId });
+          } catch {
+            // ignore
+          }
+        }
+        return;
+      }
+
+      sessionTab.isLoading = false;
+      this.postMessage({
+        type: "sessionLoaded",
+        sessionId,
+        agentId,
+      });
+      this.postMessage({
+        type: "streamEnd",
+        stopReason: "history_load",
+        agentId,
+        sessionId,
+      });
+      this.sendSessionMetadata(agentId, sessionId);
+      this.documentSyncManager.syncCapabilities();
+    } catch (error) {
+      if (!this.openSessions.has(sessionId)) {
+        this.agentPool.unregisterSession(agentId, sessionId);
+        return;
+      }
+      console.error(loadErrorMessage, error);
+      const errorMessage =
+        error instanceof Error ? error.message : JSON.stringify(error);
+      sessionTab.isLoading = false;
+      this.postMessage({
+        type: "sessionLoadFailed",
+        sessionId,
+        error: errorMessage,
+        agentId,
+      });
+      this.postMessage({
+        type: "error",
+        text: `Failed to load history: ${errorMessage}`,
+        agentId,
+        sessionId,
+      });
+    }
   }
 
   public async finalizePendingToolCalls(stopReason?: string): Promise<void> {
