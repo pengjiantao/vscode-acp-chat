@@ -6,6 +6,9 @@ import {
   ACPClient,
   extractConfigOptions,
   extractModelsAndModesFromConfigOptions,
+  sanitizeMcpServerName,
+  getUniqueMcpServerName,
+  MAX_MCP_SERVER_NAME_LENGTH,
   type SpawnFunction,
 } from "../acp/client";
 import { getAgent } from "../acp/agents";
@@ -334,7 +337,7 @@ suite("ACPClient with Mock Server", () => {
           env: [],
         },
         {
-          name: "io.github.ChromeDevTools chrome-devtools-mcp",
+          name: "io.github.OtherTools/chrome-devtools-mcp",
           command: "npx",
           args: ["chrome-copy"],
           env: [],
@@ -360,10 +363,7 @@ suite("ACPClient with Mock Server", () => {
 
       assert.deepStrictEqual(
         capturedMcpServers.map((server) => server.name),
-        [
-          "io_github_ChromeDevTools_chrome-devtools-mcp",
-          "io_github_ChromeDevTools_chrome-devtools-mcp_2",
-        ]
+        ["chrome-devtools-mcp", "chrome-devtools-mcp_2"]
       );
     });
 
@@ -436,7 +436,7 @@ suite("ACPClient with Mock Server", () => {
 
       assert.deepStrictEqual(
         capturedMcpServers.map((server) => server.name),
-        ["io_github_ChromeDevTools_chrome-devtools-mcp"]
+        ["chrome-devtools-mcp"]
       );
     });
 
@@ -1192,5 +1192,81 @@ suite("extractConfigOptions", () => {
     const result = extractModelsAndModesFromConfigOptions(configOptions);
     assert.strictEqual(result.models, null);
     assert.strictEqual(result.modes, null);
+  });
+
+  suite("MCP server name utilities", () => {
+    test("smartly extracts last segment for namespaced/scoped names", () => {
+      assert.strictEqual(
+        sanitizeMcpServerName("io.github.ChromeDevTools/chrome-devtools-mcp"),
+        "chrome-devtools-mcp"
+      );
+      assert.strictEqual(
+        sanitizeMcpServerName("@modelcontextprotocol/server-filesystem"),
+        "server-filesystem"
+      );
+      assert.strictEqual(
+        sanitizeMcpServerName(
+          "github.com/modelcontextprotocol/servers/tree/main/src/sqlite"
+        ),
+        "sqlite"
+      );
+      assert.strictEqual(
+        sanitizeMcpServerName("windows\\path\\to\\my-server"),
+        "my-server"
+      );
+    });
+
+    test("normalizes invalid characters and collapses duplicate underscores", () => {
+      assert.strictEqual(
+        sanitizeMcpServerName("Chrome DevTools MCP"),
+        "Chrome_DevTools_MCP"
+      );
+      assert.strictEqual(
+        sanitizeMcpServerName("my...server:::name"),
+        "my_server_name"
+      );
+      assert.strictEqual(
+        sanitizeMcpServerName("---__special_name__---"),
+        "special_name"
+      );
+    });
+
+    test("enforces MAX_MCP_SERVER_NAME_LENGTH and truncates cleanly", () => {
+      const veryLong =
+        "super_extra_extremely_long_mcp_server_name_that_exceeds_limits";
+      const sanitized = sanitizeMcpServerName(veryLong);
+      assert.ok(sanitized.length <= MAX_MCP_SERVER_NAME_LENGTH);
+      assert.strictEqual(sanitized.length, 28);
+      assert.ok(!sanitized.endsWith("_") && !sanitized.endsWith("-"));
+    });
+
+    test("handles empty or invalid inputs gracefully", () => {
+      assert.strictEqual(sanitizeMcpServerName(""), "mcp");
+      assert.strictEqual(sanitizeMcpServerName("   "), "mcp");
+      assert.strictEqual(sanitizeMcpServerName("///"), "mcp");
+      assert.strictEqual(sanitizeMcpServerName("...:::"), "mcp");
+      assert.strictEqual(sanitizeMcpServerName(null as any), "mcp");
+      assert.strictEqual(sanitizeMcpServerName(undefined as any), "mcp");
+    });
+
+    test("generates unique names within length limits on collisions", () => {
+      const used = new Set<string>();
+      const name1 = getUniqueMcpServerName("sqlite", used);
+      const name2 = getUniqueMcpServerName("sqlite", used);
+      const name3 = getUniqueMcpServerName("sqlite", used);
+
+      assert.strictEqual(name1, "sqlite");
+      assert.strictEqual(name2, "sqlite_2");
+      assert.strictEqual(name3, "sqlite_3");
+
+      const longUsed = new Set<string>();
+      const longName = "super_extra_long_server_name"; // 28 chars
+      const l1 = getUniqueMcpServerName(longName, longUsed);
+      const l2 = getUniqueMcpServerName(longName, longUsed);
+
+      assert.strictEqual(l1, "super_extra_long_server_name");
+      assert.ok(l2.length <= MAX_MCP_SERVER_NAME_LENGTH);
+      assert.strictEqual(l2, "super_extra_long_server_na_2");
+    });
   });
 });

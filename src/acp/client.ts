@@ -292,23 +292,62 @@ type ElicitationCompleteCallback = (
   notification: CompleteElicitationNotification
 ) => void;
 
-const MCP_SERVER_NAME_INVALID_CHARS = /[^a-zA-Z0-9_-]+/g;
+export const MCP_SERVER_NAME_INVALID_CHARS = /[^a-zA-Z0-9_-]+/g;
+export const MAX_MCP_SERVER_NAME_LENGTH = 28;
 
-function sanitizeMcpServerName(name: string): string {
-  // VS Code MCP configs can use display-style names such as
-  // `io.github.ChromeDevTools/chrome-devtools-mcp`. Some ACP agents reuse the
-  // name as a config key or tool namespace and reject dots, slashes, or spaces.
-  // Normalize once at the ACP boundary while leaving connection parameters intact.
-  return name.replace(MCP_SERVER_NAME_INVALID_CHARS, "_") || "mcp";
+export function sanitizeMcpServerName(name: string): string {
+  if (!name || typeof name !== "string") {
+    return "mcp";
+  }
+
+  let trimmed = name.trim();
+
+  // If the name contains path or scoped package separators (e.g. `io.github.foo/bar` or `@scope/bar`),
+  // extract the last non-empty segment.
+  if (trimmed.includes("/") || trimmed.includes("\\")) {
+    const segments = trimmed.split(/[/\\]+/).filter((s) => Boolean(s.trim()));
+    if (segments.length > 0) {
+      trimmed = segments[segments.length - 1].trim();
+    }
+  }
+
+  // Normalize invalid characters to underscores
+  let sanitized = trimmed.replace(MCP_SERVER_NAME_INVALID_CHARS, "_");
+
+  // Collapse consecutive underscores
+  sanitized = sanitized.replace(/_+/g, "_");
+
+  // Trim leading/trailing underscores and dashes
+  sanitized = sanitized.replace(/^[_ -]+|[_ -]+$/g, "");
+
+  // Enforce maximum length so that downstream agents concatenating `${serverName}_${toolName}`
+  // stay well within LLM provider tool name limits (e.g. OpenAI 64-char limit).
+  if (sanitized.length > MAX_MCP_SERVER_NAME_LENGTH) {
+    sanitized = sanitized
+      .slice(0, MAX_MCP_SERVER_NAME_LENGTH)
+      .replace(/[_ -]+$/, "");
+  }
+
+  return sanitized || "mcp";
 }
 
-function getUniqueMcpServerName(name: string, usedNames: Set<string>): string {
-  // Different source names can collapse to the same sanitized key. Keep the
-  // request deterministic and avoid silently dropping one of the servers.
+export function getUniqueMcpServerName(
+  name: string,
+  usedNames: Set<string>
+): string {
   let uniqueName = name;
   let suffix = 2;
   while (usedNames.has(uniqueName)) {
-    uniqueName = `${name}_${suffix}`;
+    const suffixStr = `_${suffix}`;
+    const baseLimit = Math.max(
+      1,
+      MAX_MCP_SERVER_NAME_LENGTH - suffixStr.length
+    );
+    const base =
+      name.length > baseLimit
+        ? name.slice(0, baseLimit).replace(/[_ -]+$/, "")
+        : name;
+    uniqueName = `${base}${suffixStr}`;
     suffix += 1;
   }
   usedNames.add(uniqueName);
