@@ -3318,7 +3318,7 @@ kbd {
       --vscode-editorGroupHeader-tabsBorder,
       var(--vscode-panel-border, rgba(128, 128, 128, 0.2))
     );
-  height: 28px;
+  height: 32px;
   width: 100%;
   box-sizing: border-box;
   user-select: none;
@@ -3344,11 +3344,11 @@ kbd {
 .tab-item {
   display: inline-flex;
   align-items: center;
-  gap: 4px;
-  padding: 0 8px;
+  gap: 6px;
+  padding: 0 10px;
   height: 100%;
   cursor: pointer;
-  font-size: 11.5px;
+  font-size: 12.5px;
   color: var(
     --vscode-tab-inactiveForeground,
     var(--vscode-descriptionForeground)
@@ -3362,7 +3362,7 @@ kbd {
   border-top: 2px solid transparent;
   white-space: nowrap;
   flex-shrink: 0;
-  max-width: 140px;
+  max-width: 160px;
   transition:
     background-color 0.1s ease,
     color 0.1s ease;
@@ -3396,10 +3396,11 @@ kbd {
   white-space: nowrap;
   flex: 1;
   min-width: 0;
+  line-height: 1.2;
 }
 
 .tab-generating-indicator {
-  font-size: 11px;
+  font-size: 12px;
   color: var(--vscode-progressBar-background, #007acc);
   flex-shrink: 0;
 }
@@ -3408,8 +3409,8 @@ kbd {
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  width: 16px;
-  height: 16px;
+  width: 18px;
+  height: 18px;
   border-radius: 3px;
   border: none;
   background: transparent !important;
@@ -3419,7 +3420,7 @@ kbd {
   padding: 0;
   flex-shrink: 0;
   margin-left: 2px;
-  font-size: 11px;
+  font-size: 13px;
   outline: none;
   transition:
     background-color 0.1s ease,
@@ -3451,7 +3452,7 @@ kbd {
   display: flex;
   align-items: center;
   height: 100%;
-  padding: 0 2px;
+  padding: 0 4px;
   border-left: 1px solid var(--vscode-tab-border, rgba(128, 128, 128, 0.15));
   flex-shrink: 0;
 }
@@ -3460,10 +3461,11 @@ kbd {
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  width: 22px;
-  height: 22px;
+  width: 24px;
+  height: 24px;
   border: none;
   border-radius: 3px;
+  font-size: 14px;
   background: transparent !important;
   color: var(--vscode-icon-foreground, var(--vscode-foreground));
   cursor: pointer;
