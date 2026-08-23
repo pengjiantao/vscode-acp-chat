@@ -139,7 +139,7 @@ suite("TabBarComponent Test Suite", () => {
   test("clicking close button sends closeSession message", () => {
     const sentMessages: ExtensionMessage[] = [];
     const vscode: VsCodeApi = {
-      postMessage: (msg: any) => sentMessages.push(msg),
+      postMessage: (msg: unknown) => sentMessages.push(msg as ExtensionMessage),
       getState: () => undefined,
       setState: (s) => s,
     };
@@ -167,8 +167,8 @@ suite("TabBarComponent Test Suite", () => {
 
     assert.strictEqual(sentMessages.length, 1);
     assert.strictEqual(sentMessages[0].type, "closeSession");
-    assert.strictEqual((sentMessages[0] as any).sessionId, "s1");
-    assert.strictEqual((sentMessages[0] as any).agentId, "gemini");
+    assert.strictEqual((sentMessages[0] as ExtensionMessage).sessionId, "s1");
+    assert.strictEqual((sentMessages[0] as ExtensionMessage).agentId, "gemini");
   });
 
   test("hides more button by default when not overflowing", () => {
@@ -221,7 +221,7 @@ suite("TabBarComponent Test Suite", () => {
   test("more button click sends showOpenSessions message", () => {
     const sentMessages: ExtensionMessage[] = [];
     const vscode: VsCodeApi = {
-      postMessage: (msg: any) => sentMessages.push(msg),
+      postMessage: (msg: unknown) => sentMessages.push(msg as ExtensionMessage),
       getState: () => undefined,
       setState: (s) => s,
     };

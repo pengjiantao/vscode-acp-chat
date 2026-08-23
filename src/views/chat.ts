@@ -13,6 +13,7 @@ import { DiffManager } from "../acp/diff-manager";
 import { FileHandler } from "../acp/file-handler";
 import { TerminalHandler } from "../acp/terminal-handler";
 import {
+  isBlankSession,
   LocalSessionManager,
   globalStateSessionStore,
   inMemorySessionStore,
@@ -1143,6 +1144,23 @@ export class ChatViewProvider
     this.openSessions.delete(sessionId);
     this.userMessageBuffers.delete(sessionId);
 
+    // If the session was never used (blank: default title, no user message),
+    // remove it from persistence so it does not appear in history. Closing a
+    // blank session should be as if it was never created.
+    try {
+      const cached =
+        (await this.sessionManager.getStore(agentId).readOne(sessionId)) ??
+        (await this.sessionManager.findSession(sessionId));
+      if (cached && isBlankSession(cached)) {
+        await this.sessionManager.deleteSession(
+          cached.agentId || agentId,
+          sessionId
+        );
+      }
+    } catch {
+      // ignore blank-session cleanup failure
+    }
+
     this.postMessage({
       type: "sessionClosed",
       sessionId,
@@ -1363,7 +1381,10 @@ export class ChatViewProvider
 
   public async listAllSessions(): Promise<SessionInfo[]> {
     const cwd = getWorkspaceRoot();
-    return this.sessionManager.listAllSessions(cwd);
+    const agentIds = getAgentsWithStatus()
+      .filter((a) => a.available)
+      .map((a) => a.id);
+    return this.sessionManager.listAllSessions(cwd, agentIds);
   }
 
   public async listSessions(): Promise<SessionInfo[]> {

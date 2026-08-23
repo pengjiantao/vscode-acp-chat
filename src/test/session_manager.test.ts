@@ -111,7 +111,10 @@ suite("SessionManager", () => {
       await new Promise((r) => setTimeout(r, 10));
       await manager.recordSession("agent-2", "s2", "/workspace/a", "B1");
 
-      const all = await manager.listAllSessions("/workspace/a");
+      const all = await manager.listAllSessions("/workspace/a", [
+        "agent-1",
+        "agent-2",
+      ]);
       assert.strictEqual(all.length, 2);
       assert.strictEqual(all[0].sessionId, "s2"); // s2 was updated later
       assert.strictEqual(all[1].sessionId, "s1");
@@ -535,12 +538,13 @@ suite("globalStateSessionStore cleanup", () => {
 
   function makeRecord(
     sessionId: string,
-    updatedAt: string
+    updatedAt: string,
+    title?: string
   ): StoredSessionRecord {
     return {
       agentId: "test-agent",
       sessionId,
-      title: `Session ${sessionId}`,
+      title: title ?? `Title ${sessionId}`,
       cwd: "/test",
       createdAt: updatedAt,
       updatedAt,

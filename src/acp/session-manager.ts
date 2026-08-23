@@ -44,6 +44,12 @@ export interface StoredSessionRecord {
   updatedAt: string;
 }
 
+export function isBlankSession(record: StoredSessionRecord): boolean {
+  if (!record.title || record.title.trim() === "") return true;
+  if (record.title === "New session") return true;
+  return record.title === `Session ${record.sessionId}`;
+}
+
 /** Result of loading a session. */
 export interface LoadSessionResult {
   /** The loaded session's ID. */
@@ -179,6 +185,15 @@ export function globalStateSessionStore(
           record.agentId = agentIdFromPrefix;
         }
         cache.set(record.sessionId, record);
+      }
+    }
+    // Purge blank sessions created but never used (no user message sent).
+    // Such sessions have default title `Session ${sessionId}` and should be hidden
+    // from history and removed from persistence on next initialization.
+    for (const [sid, rec] of cache.entries()) {
+      if (isBlankSession(rec)) {
+        cache.delete(sid);
+        globalState.update(`${prefix}.${sid}`, undefined);
       }
     }
     if (cleanupOptions) {
@@ -319,6 +334,7 @@ export class LocalSessionManager {
     const store = this.getStore(agentId);
     const sessions = await store.read();
     return sessions
+      .filter((s) => !isBlankSession(s))
       .filter((s) => !cwd || s.cwd === cwd)
       .sort(
         (a, b) =>
@@ -336,61 +352,37 @@ export class LocalSessionManager {
   /**
    * Lists all stored sessions across all agents in the workspace.
    *
-   * Utilizes a robust two-phase retrieval strategy:
-   * 1. Phase 1 (Persistent Scan): When `globalState` is available, scans all keys
-   *    matching `vscode-acp-chat.localSessions.v1.*` to retrieve sessions across all
-   *    configured agents (including agents that have not yet been instantiated in this session).
-   * 2. Phase 2 (Active Store Scan): Queries all active/in-memory `stores` to capture
-   *    un-flushed debounced writes or memory-only sessions (when persistent storage is disabled).
-   * 3. Deduplication & Ordering: Deduplicates records by `sessionId` and sorts descending by `updatedAt`.
+   * Reads from per-agent stores (each store lazily loads from `globalState` on
+   * first access via `ensureLoaded`). Callers should pass the full `agentIds`
+   * list so that un-instantiated agents are also loaded on first call;
+   * subsequent calls reuse the cached stores without re-scanning `globalState`.
+   *
+   * Blank sessions (never sent a message, default title) are filtered out.
    */
-  async listAllSessions(cwd?: string): Promise<SessionInfo[]> {
+  async listAllSessions(
+    cwd: string | undefined,
+    agentIds: string[]
+  ): Promise<SessionInfo[]> {
     const allSessions: SessionInfo[] = [];
     const seenSessionIds = new Set<string>();
 
-    // Phase 1: If globalState is available, scan all agent session keys directly
-    if (this.globalState) {
-      const prefixRoot = "vscode-acp-chat.localSessions.v1.";
-      const keys = this.globalState
-        .keys()
-        .filter((k) => k.startsWith(prefixRoot));
+    const idsToQuery = [...new Set(agentIds)];
 
-      for (const key of keys) {
-        const record = this.globalState.get<StoredSessionRecord>(key);
-        if (record && !seenSessionIds.has(record.sessionId)) {
-          if (!cwd || record.cwd === cwd) {
-            seenSessionIds.add(record.sessionId);
-            // Infer agentId from key if record lacks it
-            const parts = key.substring(prefixRoot.length).split(".");
-            const agentId = record.agentId || parts[0] || "default";
-            allSessions.push({
-              sessionId: record.sessionId,
-              agentId,
-              title: record.title,
-              cwd: record.cwd,
-              updatedAt: record.updatedAt,
-            });
-          }
-        }
-      }
-    }
-
-    // Phase 2: Also read from all instantiated stores in memory
-    for (const [agentId, store] of this.stores.entries()) {
+    for (const agentId of idsToQuery) {
+      const store = this.getStore(agentId);
       const records = await store.read();
       for (const record of records) {
-        if (!seenSessionIds.has(record.sessionId)) {
-          if (!cwd || record.cwd === cwd) {
-            seenSessionIds.add(record.sessionId);
-            allSessions.push({
-              sessionId: record.sessionId,
-              agentId: record.agentId || agentId,
-              title: record.title,
-              cwd: record.cwd,
-              updatedAt: record.updatedAt,
-            });
-          }
-        }
+        if (isBlankSession(record)) continue;
+        if (seenSessionIds.has(record.sessionId)) continue;
+        if (cwd && record.cwd !== cwd) continue;
+        seenSessionIds.add(record.sessionId);
+        allSessions.push({
+          sessionId: record.sessionId,
+          agentId: record.agentId || agentId,
+          title: record.title,
+          cwd: record.cwd,
+          updatedAt: record.updatedAt,
+        });
       }
     }
 
@@ -402,6 +394,10 @@ export class LocalSessionManager {
 
   /**
    * Finds a session record across active stores or persistent storage.
+   *
+   * Note: blank sessions are not filtered here; callers that present history
+   * (listSessions/listAllSessions) filter them, while internal callers such as
+   * close-time cleanup need to see the raw blank record to delete it.
    */
   async findSession(
     sessionId: string
