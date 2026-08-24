@@ -17,6 +17,13 @@ interface AgentEntry {
   config: AgentConfig;
 }
 
+export interface AgentSummary {
+  id: string;
+  name: string;
+  connected: boolean;
+  activeSessions: number;
+}
+
 export class AgentPool {
   private readonly entries = new Map<string, AgentEntry>();
   private readonly idleTimeoutMs: number;
@@ -28,6 +35,9 @@ export class AgentPool {
   private clientInitCallbacks: Array<
     (client: ACPClient, agentId: string) => void
   > = [];
+
+  /** Callbacks fired whenever the pool composition or session counts change */
+  private changeCallbacks: Array<() => void> = [];
 
   constructor(options?: AgentPoolOptions) {
     this.idleTimeoutMs = options?.idleTimeoutMs ?? 5 * 60 * 1000;
@@ -49,6 +59,45 @@ export class AgentPool {
         (cb) => cb !== callback
       );
     };
+  }
+
+  /**
+   * Register a callback fired whenever an agent is added/removed or session counts change.
+   * Returns an unsubscribe function.
+   */
+  onDidChange(callback: () => void): () => void {
+    this.changeCallbacks.push(callback);
+    return () => {
+      this.changeCallbacks = this.changeCallbacks.filter(
+        (cb) => cb !== callback
+      );
+    };
+  }
+
+  private notifyChange(): void {
+    for (const callback of this.changeCallbacks) {
+      try {
+        callback();
+      } catch (error) {
+        console.error("[AgentPool] Error in change callback:", error);
+      }
+    }
+  }
+
+  /**
+   * Snapshot of all agents in the pool with connection state and session counts.
+   */
+  getAgentSummaries(): AgentSummary[] {
+    const summaries: AgentSummary[] = [];
+    for (const [agentId, entry] of this.entries) {
+      summaries.push({
+        id: agentId,
+        name: entry.config.name,
+        connected: entry.client.isConnected(),
+        activeSessions: entry.activeSessions.size,
+      });
+    }
+    return summaries;
   }
 
   /**
@@ -78,6 +127,7 @@ export class AgentPool {
       // If disconnected/error, attempt reconnection
       try {
         await entry.client.connect(cwd);
+        this.notifyChange();
         return entry.client;
       } catch (err) {
         this.debugLogger(
@@ -86,6 +136,7 @@ export class AgentPool {
         // Dispose failed client and recreate
         entry.client.dispose();
         this.entries.delete(agentId);
+        this.notifyChange();
       }
     }
 
@@ -118,8 +169,12 @@ export class AgentPool {
       }
     }
 
-    await client.connect(cwd);
-    return client;
+    try {
+      await client.connect(cwd);
+      return client;
+    } finally {
+      this.notifyChange();
+    }
   }
 
   /**
@@ -157,6 +212,7 @@ export class AgentPool {
           this.debugLogger(`[AgentPool] Error initializing client: ${err}`);
         }
       }
+      this.notifyChange();
     }
     return entry.client;
   }
@@ -182,6 +238,7 @@ export class AgentPool {
           `[AgentPool] Active session added to "${agentId}", cancelled idle timer`
         );
       }
+      this.notifyChange();
     }
   }
 
@@ -197,6 +254,7 @@ export class AgentPool {
     this.debugLogger(
       `[AgentPool] Session "${sessionId}" unregistered from agent "${agentId}". Remaining sessions: ${entry.activeSessions.size}`
     );
+    this.notifyChange();
 
     if (entry.activeSessions.size === 0) {
       if (entry.idleTimer) {
@@ -287,6 +345,7 @@ export class AgentPool {
     );
     entry.client.dispose();
     this.entries.delete(agentId);
+    this.notifyChange();
   }
 
   /**
@@ -302,5 +361,6 @@ export class AgentPool {
     }
     this.entries.clear();
     this.clientInitCallbacks = [];
+    this.changeCallbacks = [];
   }
 }

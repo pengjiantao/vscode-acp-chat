@@ -38,10 +38,20 @@ export function activate(context: vscode.ExtensionContext) {
     100
   );
   statusBarItem.command = "vscode-acp-chat.startChat";
-  statusBarItem.tooltip = "VSCode ACP - Click to open chat";
-  updateStatusBar("disconnected");
+  updateStatusBar();
   statusBarItem.show();
   context.subscriptions.push(statusBarItem);
+
+  // Refresh the status bar whenever the agent pool composition changes,
+  // or when any client's connection state changes externally (e.g. crash)
+  context.subscriptions.push(
+    { dispose: agentPool.onDidChange(updateStatusBar) },
+    {
+      dispose: agentPool.onClientCreated((client) =>
+        client.setOnStateChange(() => updateStatusBar())
+      ),
+    }
+  );
 
   // Watch for configuration changes to reload MCP servers or refresh agents
   const mcpConfigWatcher = vscode.workspace.onDidChangeConfiguration(
@@ -395,42 +405,54 @@ export function activate(context: vscode.ExtensionContext) {
 }
 
 /**
- * Updates the status bar item to reflect the current connection state.
- * @param state - The connection state: disconnected, connecting, connected, or error.
+ * Escapes Markdown syntax characters so agent names/ids from configuration
+ * cannot break out of (or inject markup into) the status bar tooltip.
  */
-function updateStatusBar(
-  state: "disconnected" | "connecting" | "connected" | "error"
-): void {
-  if (!statusBarItem) return;
+function escapeMarkdownLabel(text: string): string {
+  return text.replace(/([\\`*_{}[\]()#+.!|-])/g, "\\$&");
+}
 
-  const icons: Record<string, string> = {
-    disconnected: "$(debug-disconnect)",
-    connecting: "$(sync~spin)",
-    connected: "$(check)",
-    error: "$(error)",
-  };
+/**
+ * Updates the status bar item to reflect the agent pool state:
+ * shows the number of connected agents, with a hover tooltip
+ * listing each agent's name, connection state, and active sessions.
+ */
+function updateStatusBar(): void {
+  if (!statusBarItem || !agentPool) return;
 
-  const labels: Record<string, string> = {
-    disconnected: "ACP: Disconnected",
-    connecting: "ACP: Connecting...",
-    connected: "ACP: Connected",
-    error: "ACP: Error",
-  };
+  const agents = agentPool.getAgentSummaries();
+  const connected = agents.filter((a) => a.connected);
 
-  statusBarItem.text = `${icons[state] || icons.disconnected} ACP`;
-  statusBarItem.tooltip = labels[state] || labels.disconnected;
-
-  if (state === "error") {
-    statusBarItem.backgroundColor = new vscode.ThemeColor(
-      "statusBarItem.errorBackground"
-    );
-  } else if (state === "connecting") {
+  if (connected.length === 0) {
+    statusBarItem.text = "$(debug-disconnect) ACP";
     statusBarItem.backgroundColor = new vscode.ThemeColor(
       "statusBarItem.warningBackground"
     );
-  } else {
-    statusBarItem.backgroundColor = undefined;
+    statusBarItem.tooltip = "ACP: No connected agents\nClick to open chat";
+    return;
   }
+
+  statusBarItem.text = `$(check) ACP (${connected.length})`;
+  statusBarItem.backgroundColor = undefined;
+
+  const tooltip = new vscode.MarkdownString();
+  tooltip.supportThemeIcons = true;
+  tooltip.isTrusted = true;
+  tooltip.appendMarkdown(
+    `**ACP Agents** &nbsp;${connected.length} connected\n\n`
+  );
+  for (const agent of agents) {
+    const icon = agent.connected ? "$(check)" : "$(debug-disconnect)";
+    const sessions =
+      agent.activeSessions === 1
+        ? "1 session"
+        : `${agent.activeSessions} sessions`;
+    tooltip.appendMarkdown(
+      `- ${icon} **${escapeMarkdownLabel(agent.name)}** \`${escapeMarkdownLabel(agent.id)}\` · ${sessions}\n\n`
+    );
+  }
+  tooltip.appendMarkdown(`---\n\n*Click to open chat*`);
+  statusBarItem.tooltip = tooltip;
 }
 
 /**

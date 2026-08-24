@@ -139,4 +139,100 @@ suite("AgentPool Test Suite", () => {
     pool.dispose();
     assert.strictEqual(pool.getActiveAgentCount(), 0);
   });
+
+  test("onDidChange fires when an agent is added", async () => {
+    let changes = 0;
+    pool.onDidChange(() => {
+      changes++;
+    });
+
+    await pool.getClient("agent-1", "/cwd");
+    assert.strictEqual(changes, 1);
+  });
+
+  test("onDidChange fires on session register and unregister", async () => {
+    await pool.getClient("agent-1", "/cwd");
+
+    let changes = 0;
+    pool.onDidChange(() => {
+      changes++;
+    });
+
+    pool.registerSession("agent-1", "session-1");
+    pool.unregisterSession("agent-1", "session-1");
+    assert.strictEqual(changes, 2);
+  });
+
+  test("onDidChange fires when idle timeout removes an agent", async () => {
+    await pool.getClient("agent-1", "/cwd");
+    pool.registerSession("agent-1", "session-1");
+
+    let changes = 0;
+    pool.onDidChange(() => {
+      changes++;
+    });
+
+    pool.unregisterSession("agent-1", "session-1");
+    await new Promise((r) => setTimeout(r, 70));
+
+    // unregister (1) + idle dispose (1)
+    assert.strictEqual(changes, 2);
+    assert.strictEqual(pool.getActiveAgentCount(), 0);
+  });
+
+  test("onDidChange stops firing after unsubscribe", async () => {
+    let changes = 0;
+    const unsubscribe = pool.onDidChange(() => {
+      changes++;
+    });
+
+    await pool.getClient("agent-1", "/cwd");
+    assert.strictEqual(changes, 1);
+
+    unsubscribe();
+    await pool.getClient("agent-2", "/cwd");
+    assert.strictEqual(changes, 1);
+  });
+
+  test("onDidChange fires when a disconnected existing client reconnects", async () => {
+    const client = (await pool.getClient(
+      "agent-1",
+      "/cwd"
+    )) as unknown as MockTestClient;
+    client.connected = false;
+
+    let changes = 0;
+    pool.onDidChange(() => {
+      changes++;
+    });
+
+    await pool.getClient("agent-1", "/cwd"); // reconnect path
+    assert.strictEqual(changes, 1);
+    assert.strictEqual(client.connected, true);
+    assert.strictEqual(createdClients.size, 1); // same client reused
+  });
+
+  test("getAgentSummaries returns connection state and session counts", async () => {
+    await pool.getClient("agent-1", "/cwd");
+    pool.getDefaultClient("agent-2"); // created but never connected
+
+    const summaries = pool.getAgentSummaries();
+    assert.strictEqual(summaries.length, 2);
+
+    const connectedEntry = summaries.find((s) => s.id === "agent-1");
+    assert.ok(connectedEntry);
+    assert.strictEqual(connectedEntry.name, "agent-1"); // fallback config name
+    assert.strictEqual(connectedEntry.connected, true);
+    assert.strictEqual(connectedEntry.activeSessions, 0);
+
+    const disconnectedEntry = summaries.find((s) => s.id === "agent-2");
+    assert.ok(disconnectedEntry);
+    assert.strictEqual(disconnectedEntry.connected, false);
+    assert.strictEqual(disconnectedEntry.activeSessions, 0);
+
+    pool.registerSession("agent-1", "s1");
+    pool.registerSession("agent-1", "s2");
+    const updated = pool.getAgentSummaries().find((s) => s.id === "agent-1");
+    assert.strictEqual(updated?.activeSessions, 2);
+  });
 });
