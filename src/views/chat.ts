@@ -1000,10 +1000,12 @@ export class ChatViewProvider
           session: realSessionTab,
         });
 
-        // Unified clear: wipe frontend transcript + auxiliary state before optional reload.
-        // Keep "Forking session..." loading until load completes. We pass
-        // isLoading/loadingTitle so the webview can re-create the placeholder
-        // even if a partial fork replay had already hidden it.
+        // Unified clear: wipe frontend transcript + auxiliary state before the
+        // frontend copy. The fork RPC may have partially replayed chunks, so
+        // clear them and keep "Forking session..." loading until the copy
+        // completes. We pass isLoading/loadingTitle so the webview can
+        // re-create the placeholder even if a partial replay had already
+        // hidden it.
         await this.sessionUpdateNotifier.waitForIdle();
         this.clearSessionTransientState(newSessionId);
         this.postMessage({
@@ -1012,48 +1014,26 @@ export class ChatViewProvider
           isLoading: true,
           loadingTitle: "Forking session...",
         });
-        // Ensure the clear is delivered before any loadSession replay chunks
+        // Ensure the clear is delivered before the copy overwrites the tab
         await this.webviewPostNotifier.waitForIdle();
 
-        const supportsLoad = !!forkClient.getAgentCapabilities()?.loadSession;
-        if (!supportsLoad) {
-          // No load capability: keep the fork empty but hide the Forking placeholder
-          realSessionTab.isLoading = false;
-          this.postMessage({
-            type: "sessionLoaded",
-            sessionId: newSessionId,
-            agentId,
-          });
-          await this.restoreSessionPreferences(agentId, newSessionId);
-          this.sendSessionMetadata(agentId, newSessionId);
-          this.sendContextUsage(agentId, newSessionId);
-          this.documentSyncManager.syncCapabilities();
-          return realSessionTab;
-        }
-
-        // Full reload via loadSession for unified experience.
-        // Track as a pendingSessionLoad so closeSession can cancel the replay
-        // if the user closes the new fork tab while history is streaming.
-        const loadPromiseForFork = this.performSessionLoad({
-          agentId,
-          sessionId: newSessionId,
-          sessionTab: realSessionTab,
-          client: forkClient,
-          cwd,
-          loadErrorMessage: "[Chat] Failed to load fork session:",
+        // Copy the original session data on the frontend instead of asking
+        // the agent to replay history via session/load. The copy is
+        // synchronous in the webview, so hide the placeholder right after.
+        this.postMessage({
+          type: "sessionCopy",
+          sourceSessionId: originalSessionId,
+          targetSessionId: newSessionId,
         });
-        this.pendingSessionLoads.set(newSessionId, loadPromiseForFork);
-        try {
-          await loadPromiseForFork;
-        } finally {
-          this.pendingSessionLoads.delete(newSessionId);
-        }
+        await this.webviewPostNotifier.waitForIdle();
 
-        // `performSessionLoad` already posted `sessionLoaded`/`streamEnd` and an
-        // initial `sendSessionMetadata`. We restore per-agent preferences here
-        // (mode/model/config) which may mutate the metadata, so we re-send it
-        // once more to ensure the webview reflects the restored state. The
-        // double send is intentional and idempotent.
+        realSessionTab.isLoading = false;
+        this.postMessage({
+          type: "sessionLoaded",
+          sessionId: newSessionId,
+          agentId,
+        });
+
         if (this.openSessions.has(newSessionId)) {
           await this.restoreSessionPreferences(agentId, newSessionId);
           this.sendSessionMetadata(agentId, newSessionId);

@@ -71,6 +71,8 @@ interface ForkClientOpts {
   forkPartialReplay?: boolean;
   /** Delay for loadSession to allow close-while-loading race. */
   loadDelayMs?: number;
+  /** Delay inside forkSession RPC to allow close-while-forking race. */
+  forkDelayMs?: number;
 }
 
 function createForkClient(opts: ForkClientOpts) {
@@ -127,6 +129,9 @@ function createForkClient(opts: ForkClientOpts) {
     connect: async () => {},
     newSession: async () => ({ sessionId: "new-session" }),
     forkSession: async (params: { sessionId: string }) => {
+      if (opts.forkDelayMs) {
+        await new Promise((r) => setTimeout(r, opts.forkDelayMs));
+      }
       calls.push(`fork:${params.sessionId}`);
       // Simulate opencode partial replay: push a chunk that would appear before clear
       if (opts.forkPartialReplay) {
@@ -241,16 +246,12 @@ function createMockController() {
 // Suite: ChatViewProvider fork
 // ---------------------------------------------------------------------------
 
-suite("Fork Session Unified Clear & Reload", () => {
-  test("fork without loadSession: clears and stays empty, hides Forking placeholder", async () => {
+suite("Fork Session Frontend Copy", () => {
+  function setupProvider(client: any) {
     const memento = new MockMemento();
-    const client = createForkClient({
-      loadSession: false,
-      forkPartialReplay: true,
-    });
     const provider = ChatViewProvider.createForTest(
       vscode.Uri.file("/test"),
-      client as any,
+      client,
       memento
     );
     const mockView = new MockWebviewView();
@@ -263,21 +264,38 @@ suite("Fork Session Unified Clear & Reload", () => {
       isLoading: false,
     });
     (provider as any).activeSessionId = "orig-session";
+    return { provider, mockView };
+  }
+
+  test("fork without loadSession capability: clears then copies frontend data, never calls session/load", async () => {
+    const client = createForkClient({
+      loadSession: false,
+      forkPartialReplay: true,
+    });
+    const { provider, mockView } = setupProvider(client as any);
 
     await provider.forkSession("orig-session");
     await waitForProviderQueues(provider);
 
-    // fork RPC called, load should NOT be called
+    // fork RPC called, load must NOT be called
     assert.ok(client.calls.includes("fork:orig-session"));
-    assert.ok(!client.calls.some((c: string) => c.startsWith("load:")));
+    assert.ok(
+      !client.calls.some((c: string) => c.startsWith("load:")),
+      "session/load must not be called during fork"
+    );
 
-    // Webview messages: sessionCreated (pending), sessionIdChanged (real, isLoading:true), sessionClear, sessionLoaded
+    // Webview messages: sessionCreated (pending), sessionIdChanged (real),
+    // sessionClear, sessionCopy, sessionLoaded
     const types = mockView.webview.messages.map((m: any) => m.type);
     assert.ok(types.includes("sessionCreated"));
     assert.ok(types.includes("sessionIdChanged"));
     assert.ok(
       types.includes("sessionClear"),
       "should post sessionClear for unified empty state"
+    );
+    assert.ok(
+      types.includes("sessionCopy"),
+      "should post sessionCopy for frontend copy"
     );
     assert.ok(
       types.includes("sessionLoaded"),
@@ -297,110 +315,91 @@ suite("Fork Session Unified Clear & Reload", () => {
     );
     assert.strictEqual(clear.sessionId, "forked-session-1");
 
-    // The new tab should be not loading and empty
+    // Ordering: clear → copy → loaded
+    const msgs = mockView.webview.messages;
+    const clearIdx = msgs.findIndex((m: any) => m.type === "sessionClear");
+    const copyIdx = msgs.findIndex((m: any) => m.type === "sessionCopy");
+    const loadedIdx = msgs.findIndex(
+      (m: any) =>
+        m.type === "sessionLoaded" && m.sessionId === "forked-session-1"
+    );
+    assert.ok(clearIdx < copyIdx, "clear must be delivered before copy");
+    assert.ok(copyIdx < loadedIdx, "copy must precede sessionLoaded");
+
+    // sessionCopy carries correct source/target ids
+    const copy = msgs.find((m: any) => m.type === "sessionCopy");
+    assert.strictEqual(copy.sourceSessionId, "orig-session");
+    assert.strictEqual(copy.targetSessionId, "forked-session-1");
+
+    // The new tab should be not loading
     const newTab = (provider as any).openSessions.get("forked-session-1");
     assert.ok(newTab);
     assert.strictEqual(newTab.isLoading, false);
   });
 
-  test("fork with loadSession: clears partial replay then replays full history", async () => {
-    const memento = new MockMemento();
+  test("fork WITH loadSession capability: still uses frontend copy, no replay", async () => {
     const client = createForkClient({
       loadSession: true,
       forkPartialReplay: true,
     });
-    const provider = ChatViewProvider.createForTest(
-      vscode.Uri.file("/test"),
-      client as any,
-      memento
-    );
-    const mockView = new MockWebviewView();
-    (provider as any).view = mockView;
-    (provider as any).openSessions.set("orig-session", {
-      sessionId: "orig-session",
-      agentId: "test-agent",
-      agentName: "Test Agent",
-      title: "Original Long Conversation",
-      isLoading: false,
-    });
-    (provider as any).activeSessionId = "orig-session";
+    const { provider, mockView } = setupProvider(client as any);
 
     await provider.forkSession("orig-session");
     await waitForProviderQueues(provider);
 
+    // Even when the agent advertises loadSession, fork must NOT trigger a
+    // history replay — frontend copy replaces it.
     assert.ok(client.calls.includes("fork:orig-session"));
-    assert.ok(client.calls.includes("load:forked-session-1"));
+    assert.ok(
+      !client.calls.some((c: string) => c.startsWith("load:")),
+      "loadSession must not be invoked even if advertised"
+    );
+    const copy = mockView.webview.messages.find(
+      (m: any) => m.type === "sessionCopy"
+    );
+    assert.ok(copy, "sessionCopy must be posted");
+    assert.strictEqual(copy.sourceSessionId, "orig-session");
+    assert.strictEqual(copy.targetSessionId, "forked-session-1");
 
-    const msgs = mockView.webview.messages;
-    const clearIdx = msgs.findIndex((m: any) => m.type === "sessionClear");
-    const loadChunkIdx = msgs.findIndex(
+    // No FULL_HISTORY replay chunks should reach the webview
+    const replayChunk = mockView.webview.messages.find(
       (m: any) => m.type === "streamChunk" && m.text === "FULL_HISTORY"
     );
+    assert.strictEqual(replayChunk, undefined, "no loadSession replay chunks");
+
+    // Partial fork RPC replay is wiped by the clear that precedes the copy
+    const msgs = mockView.webview.messages;
+    const clearIdx = msgs.findIndex((m: any) => m.type === "sessionClear");
     const partialIdx = msgs.findIndex(
       (m: any) => m.type === "streamChunk" && m.text === "PARTIAL_FORK_REPLAY"
     );
-    const loadedIdx = msgs.findIndex(
-      (m: any) =>
-        m.type === "sessionLoaded" && m.sessionId === "forked-session-1"
-    );
-
-    assert.notStrictEqual(clearIdx, -1, "sessionClear must be posted");
-    assert.notStrictEqual(
-      loadChunkIdx,
-      -1,
-      "full history must be replayed via loadSession"
-    );
-    assert.ok(clearIdx < loadChunkIdx, "clear must happen before load replay");
-    assert.ok(
-      loadChunkIdx < loadedIdx,
-      "load replay must happen before sessionLoaded"
-    );
-    // Partial fork replay, if any, is wiped by the unified clear — it should not survive
-    // after clear. It may have been posted before clear but must be before clearIdx.
     if (partialIdx !== -1) {
-      assert.ok(
-        partialIdx < clearIdx,
-        "partial fork replay must be before clear and thus wiped"
-      );
+      assert.ok(partialIdx < clearIdx, "partial replay must be before clear");
     }
 
-    // Forked tab title keeps "(fork)" suffix and loading was preserved until load finished
+    // Forked tab title keeps "(fork)" suffix
     const changed = msgs.find((m: any) => m.type === "sessionIdChanged");
     assert.ok(changed.session.title.includes("(fork)"));
     assert.strictEqual(changed.session.loadingTitle, "Forking session...");
   });
 
-  test("closing fork tab while loadSession is in-flight prevents ghost messages", async () => {
-    const memento = new MockMemento();
-    const client = createForkClient({ loadSession: true, loadDelayMs: 80 });
-    const provider = ChatViewProvider.createForTest(
-      vscode.Uri.file("/test"),
-      client as any,
-      memento
-    );
-    const mockView = new MockWebviewView();
-    (provider as any).view = mockView;
-    (provider as any).openSessions.set("orig-session", {
-      sessionId: "orig-session",
-      agentId: "test-agent",
-      agentName: "Test Agent",
-      title: "Original",
-      isLoading: false,
-    });
-    (provider as any).activeSessionId = "orig-session";
+  test("closing pending fork tab while fork RPC is in-flight rolls back remote session", async () => {
+    const client = createForkClient({ loadSession: true, forkDelayMs: 80 });
+    const { provider, mockView } = setupProvider(client as any);
 
     const forkPromise = provider.forkSession("orig-session");
-    // Wait until fork has created the real tab and started load
+    // Wait until the temp pending tab exists and the RPC is delayed
     await new Promise((r) => setTimeout(r, 30));
-    // Close the new fork tab while load is delayed
-    const hasNewTab = (provider as any).openSessions.has("forked-session-1");
-    if (hasNewTab) {
-      await provider.closeSession("test-agent", "forked-session-1");
+    const tempId = Array.from(
+      ((provider as any).openSessions as Map<string, any>).keys()
+    ).find((id) => id.startsWith("pending-fork-"));
+    if (tempId) {
+      await provider.closeSession("test-agent", tempId);
     }
     await forkPromise.catch(() => {});
     await waitForProviderQueues(provider);
 
-    // No sessionLoaded/streamEnd for the closed fork tab
+    // No sessionLoaded for the abandoned fork tab
     const loadedForClosed = mockView.webview.messages.filter(
       (m: any) =>
         m.type === "sessionLoaded" && m.sessionId === "forked-session-1"
@@ -419,23 +418,8 @@ suite("Fork Session Unified Clear & Reload", () => {
   });
 
   test("fork does not wipe original session transcript", async () => {
-    const memento = new MockMemento();
     const client = createForkClient({ loadSession: true });
-    const provider = ChatViewProvider.createForTest(
-      vscode.Uri.file("/test"),
-      client as any,
-      memento
-    );
-    const mockView = new MockWebviewView();
-    (provider as any).view = mockView;
-    (provider as any).openSessions.set("orig-session", {
-      sessionId: "orig-session",
-      agentId: "test-agent",
-      agentName: "Test Agent",
-      title: "Original",
-      isLoading: false,
-    });
-    (provider as any).activeSessionId = "orig-session";
+    const { provider } = setupProvider(client as any);
     // Simulate a buffered user message for original (should survive)
     (provider as any).userMessageBuffers.set("orig-session", {
       buffer: "hello",
@@ -451,9 +435,210 @@ suite("Fork Session Unified Clear & Reload", () => {
       (provider as any).userMessageBuffers.get("orig-session").buffer,
       "hello"
     );
-    // New session buffer should be empty (cleared before load, then flushed)
+    // New session buffer should be empty (cleared before copy)
     assert.ok(
       !(provider as any).userMessageBuffers.get("forked-session-1")?.buffer
+    );
+  });
+});
+
+// ---------------------------------------------------------------------------
+// Suite: Webview sessionCopy (frontend fork copy)
+// ---------------------------------------------------------------------------
+
+suite("Webview sessionCopy", () => {
+  test("sessionCopy clones source transcript DOM into target container independently", async () => {
+    const { controller, document } = createMockController();
+    // Source session with content
+    await controller.handleMessage({
+      type: "sessionCreated",
+      session: {
+        sessionId: "orig",
+        agentId: "test-agent",
+        agentName: "Test Agent",
+        title: "Original",
+      },
+    } as any);
+    await controller.handleMessage({
+      type: "userMessage",
+      sessionId: "orig",
+      text: "hello world",
+    } as any);
+
+    // Pending fork tab with loading placeholder
+    await controller.handleMessage({
+      type: "sessionCreated",
+      session: {
+        sessionId: "fork-1",
+        agentId: "test-agent",
+        agentName: "Test Agent",
+        title: "Orig (fork)",
+        isLoading: true,
+        loadingTitle: "Forking session...",
+      },
+    } as any);
+
+    const messageList = (controller as any).messageList;
+    const origState = messageList.sessionStates.get("orig");
+    const forkState = messageList.sessionStates.get("fork-1");
+    assert.ok(origState);
+    assert.ok(forkState);
+    assert.strictEqual(
+      origState.containerEl.querySelectorAll(".message").length,
+      1,
+      "source should have one message before copy"
+    );
+    assert.strictEqual(
+      forkState.containerEl.querySelectorAll(".message").length,
+      0,
+      "target should be empty before copy"
+    );
+
+    await controller.handleMessage({
+      type: "sessionCopy",
+      sourceSessionId: "orig",
+      targetSessionId: "fork-1",
+    } as any);
+
+    // Target now holds a clone of the source content
+    const cloned = forkState.containerEl.querySelectorAll(".message");
+    assert.strictEqual(cloned.length, 1, "target should hold cloned message");
+    assert.ok(
+      cloned[0].textContent?.includes("hello world"),
+      "cloned message text matches"
+    );
+    // The cloned node must not be the same node as the source's
+    const origMsg = origState.containerEl.querySelector(".message");
+    assert.notStrictEqual(
+      cloned[0],
+      origMsg,
+      "clone must be an independent node"
+    );
+
+    // Mutating the target must not affect the source
+    cloned[0].remove();
+    assert.strictEqual(
+      origState.containerEl.querySelectorAll(".message").length,
+      1,
+      "source transcript unaffected by target mutation"
+    );
+    assert.ok(document.contains(forkState.containerEl));
+  });
+
+  test("sessionCopy deep-copies metadata into SessionStore without sharing references", async () => {
+    const { controller } = createMockController();
+    await controller.handleMessage({
+      type: "sessionCreated",
+      session: {
+        sessionId: "orig",
+        agentId: "test-agent",
+        agentName: "Test Agent",
+        title: "Original",
+      },
+    } as any);
+    await controller.handleMessage({
+      type: "sessionMetadata",
+      sessionId: "orig",
+      modes: {
+        availableModes: [{ id: "code", name: "Code" }],
+        currentModeId: "code",
+      },
+      models: {
+        availableModels: [{ modelId: "m1", name: "Model 1" }],
+        currentModelId: "m1",
+      },
+      commands: [{ name: "review", description: "Review code" }],
+    } as any);
+    await controller.handleMessage({
+      type: "plan",
+      sessionId: "orig",
+      plan: {
+        entries: [{ content: "step", priority: "high", status: "pending" }],
+      },
+    } as any);
+    await controller.handleMessage({
+      type: "diffSummary",
+      sessionId: "orig",
+      changes: [
+        {
+          path: "/a",
+          relativePath: "a",
+          oldText: null,
+          newText: "x",
+          status: "added",
+        },
+      ],
+    } as any);
+
+    await controller.handleMessage({
+      type: "sessionCreated",
+      session: {
+        sessionId: "fork-1",
+        agentId: "test-agent",
+        agentName: "Test Agent",
+        title: "Orig (fork)",
+      },
+    } as any);
+    await controller.handleMessage({
+      type: "sessionCopy",
+      sourceSessionId: "orig",
+      targetSessionId: "fork-1",
+    } as any);
+
+    const src = controller.sessionStore.get("orig")!;
+    const dst = controller.sessionStore.get("fork-1")!;
+
+    // Copied values match
+    assert.strictEqual(dst.modes?.currentModeId, "code");
+    assert.strictEqual(dst.models?.currentModelId, "m1");
+    assert.strictEqual(dst.commands.length, 1);
+    assert.strictEqual(dst.plan?.entries.length, 1);
+    assert.strictEqual(dst.diffChanges.length, 1);
+
+    // Deep copies — mutating the target must not leak into the source
+    dst.commands.push({ name: "extra" });
+    dst.diffChanges.push({
+      path: "/b",
+      relativePath: "b",
+      oldText: null,
+      newText: "y",
+      status: "added",
+    });
+    dst.plan!.entries[0].content = "mutated";
+    assert.strictEqual(src.commands.length, 1);
+    assert.strictEqual(src.diffChanges.length, 1);
+    assert.strictEqual(src.plan!.entries[0].content, "step");
+
+    // inputState is deliberately NOT copied
+    assert.strictEqual(dst.inputState, undefined);
+  });
+
+  test("sessionCopy with missing source leaves target empty without throwing", async () => {
+    const { controller } = createMockController();
+    await controller.handleMessage({
+      type: "sessionCreated",
+      session: {
+        sessionId: "fork-1",
+        agentId: "test-agent",
+        agentName: "Test Agent",
+        title: "Orig (fork)",
+        isLoading: true,
+        loadingTitle: "Forking session...",
+      },
+    } as any);
+
+    await controller.handleMessage({
+      type: "sessionCopy",
+      sourceSessionId: "missing-session",
+      targetSessionId: "fork-1",
+    } as any);
+
+    const messageList = (controller as any).messageList;
+    const forkState = messageList.sessionStates.get("fork-1");
+    assert.ok(forkState);
+    assert.strictEqual(
+      forkState.containerEl.querySelectorAll(".message").length,
+      0
     );
   });
 });

@@ -125,6 +125,7 @@ export class MessageListComponent implements MessageHandler {
         "sessionLoaded",
         "sessionLoadFailed",
         "sessionClear",
+        "sessionCopy",
       ],
       this
     );
@@ -306,21 +307,20 @@ export class MessageListComponent implements MessageHandler {
    * Handle extension → webview messages for the transcript surface.
    *
    * `sessionIdChanged` is the pivot for `createNewSession` / `forkSession`.
-   * Fork uses a two-phase flow to unify heterogeneous agent replay:
-   *  1) `forkSession` RPC creates `newSessionId` but agents differ — opencode
-   *     replays the last N chunks, others replay nothing.
-   *  2) Host wipes the new tab with `sessionClear` then, if the agent
-   *     advertises `loadSession`, reloads the full history. Until that reload
-   *     finishes the tab must keep the "Forking session..." placeholder.
+   * Fork uses a two-phase flow:
+   *  1) `forkSession` RPC creates `newSessionId` but agents may partially
+   *     replay chunks during the RPC itself.
+   *  2) Host wipes the new tab with `sessionClear`, then posts `sessionCopy`
+   *     telling the webview to clone the original session's transcript DOM
+   *     into the new tab — no agent-side history replay (`session/load`) is
+   *     involved.
    *
    * This branch therefore distinguishes:
-   *  - `shouldKeepLoading === true` (fork + pending load): migrate the DOM
-   *    container, preserve `loadingPlaceholderEl` and `isLoading`, and only
-   *    refresh the title text. `hideLoading` is deliberately NOT called — the
-   *    placeholder will be dismissed later by `sessionLoaded` / `sessionClear`
-   *    → `sessionLoaded` or the first real chunk. View state is refreshed
-   *    without hiding so the welcome view stays hidden.
-   *  - `shouldKeepLoading === false` (normal new-session / fork without load):
+   *  - `shouldKeepLoading === true` (fork): migrate the DOM container,
+   *    preserve `loadingPlaceholderEl` and `isLoading`, and only refresh the
+   *    title text. `hideLoading` is deliberately NOT called — the placeholder
+   *    is dismissed by the following `sessionLoaded`.
+   *  - `shouldKeepLoading === false` (normal new-session):
    *    migrate then `hideLoading` which removes the placeholder, clears
    *    `isLoading`, and updates the welcome view. This restores the previous
    *    behaviour for non-fork flows.
@@ -402,6 +402,29 @@ export class MessageListComponent implements MessageHandler {
         msg.isLoading ?? undefined,
         msg.loadingTitle
       );
+      return;
+    }
+
+    if (msg.type === "sessionCopy") {
+      if (msg.sourceSessionId && msg.targetSessionId) {
+        const target = this.getOrCreateSessionState(msg.targetSessionId);
+        const source = this.sessionStates.get(msg.sourceSessionId);
+        // The host already sent `sessionClear`; clear again defensively, then
+        // clone the source transcript. A static clone is sufficient: fork is
+        // only allowed on idle sessions (host-side busy check), so every
+        // source stream is complete and no stream object needs to survive —
+        // future chunks in the forked session create fresh streams appended
+        // to the target container. New ACP sessions use fresh message ids,
+        // so a cloned block is never resumed by a later stream.
+        target.containerEl.innerHTML = "";
+        if (source) {
+          for (const node of Array.from(source.containerEl.childNodes)) {
+            if (node === source.loadingPlaceholderEl) continue;
+            target.containerEl.appendChild(node.cloneNode(true));
+          }
+          target.availableCommands = [...source.availableCommands];
+        }
+      }
       return;
     }
 

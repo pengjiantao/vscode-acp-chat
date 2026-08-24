@@ -185,6 +185,8 @@ export interface ExtensionMessage {
   sessionId?: string;
   oldSessionId?: string;
   newSessionId?: string;
+  sourceSessionId?: string;
+  targetSessionId?: string;
   agentId?: string;
   agentName?: string;
   isLoading?: boolean;

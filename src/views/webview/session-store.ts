@@ -191,6 +191,71 @@ export class SessionStore {
       };
     }
 
+    // Frontend copy for fork: deep-copy the source session's metadata into
+    // the target instead of replaying history via session/load. The host
+    // follows up with fresh sessionMetadata/contextUsage messages that
+    // override modes/models/contextUsage with backend truth.
+    if (
+      msg.type === "sessionCopy" &&
+      msg.sourceSessionId &&
+      msg.targetSessionId
+    ) {
+      const src = this.sessions.get(msg.sourceSessionId);
+      const targetTab: SessionTab = {
+        sessionId: msg.targetSessionId,
+        agentId: msg.agentId || src?.agentId || "unknown",
+        agentName: msg.agentName || src?.agentName || "Agent",
+        title: src ? `${src.title} (fork)` : "New Chat",
+        isGenerating: false,
+      };
+      const target = this.getOrCreate(targetTab);
+      if (src) {
+        target.modes = src.modes ? structuredClone(src.modes) : null;
+        target.models = src.models ? structuredClone(src.models) : null;
+        target.genericConfigOptions = structuredClone(src.genericConfigOptions);
+        target.commands = structuredClone(src.commands);
+        target.contextUsage = src.contextUsage
+          ? structuredClone(src.contextUsage)
+          : null;
+        target.plan = src.plan ? structuredClone(src.plan) : null;
+        target.diffChanges = structuredClone(src.diffChanges);
+        target.metadataMsg = src.metadataMsg
+          ? { ...src.metadataMsg }
+          : undefined;
+        target.contextUsageMsg = src.contextUsageMsg
+          ? { ...src.contextUsageMsg }
+          : undefined;
+        target.planMsg = src.planMsg ? { ...src.planMsg } : undefined;
+      }
+      // Deliberately NOT copied: inputState (per-session draft), isGenerating,
+      // error, isLoading.
+      this.notify(msg.targetSessionId, target, [
+        "created",
+        "metadata",
+        "modes",
+        "models",
+        "genericConfigOptions",
+        "commands",
+        "contextUsage",
+        "plan",
+        "diffChanges",
+      ]);
+      return {
+        targetSessionId: msg.targetSessionId,
+        changedKeys: [
+          "created",
+          "metadata",
+          "modes",
+          "models",
+          "genericConfigOptions",
+          "commands",
+          "contextUsage",
+          "plan",
+          "diffChanges",
+        ],
+      };
+    }
+
     // Unified clear for fork: wipe transcript + auxiliary state.
     // The host sends `isLoading:true` / `loadingTitle:"Forking session..."`
     // when the fork tab must keep its placeholder until the optional
