@@ -13,10 +13,10 @@ import { DiffManager } from "../acp/diff-manager";
 import { FileHandler } from "../acp/file-handler";
 import { TerminalHandler } from "../acp/terminal-handler";
 import {
-  isBlankSession,
   LocalSessionManager,
   globalStateSessionStore,
   inMemorySessionStore,
+  isNewSession,
   type SessionInfo,
 } from "../acp/session-manager";
 import { DocumentSyncManager } from "../acp/document-sync";
@@ -750,6 +750,7 @@ export class ChatViewProvider
       updatedAt: Date.now(),
       isLoading: true,
       loadingTitle: "Starting agent...",
+      newSession: true,
     };
 
     this.openSessions.set(tempSessionId, tempSessionTab);
@@ -811,6 +812,7 @@ export class ChatViewProvider
           createdAt: tempSessionTab.createdAt,
           updatedAt: Date.now(),
           isLoading: false,
+          newSession: true,
         };
 
         // Replace temp tab with real tab in openSessions preserving tab order
@@ -912,6 +914,7 @@ export class ChatViewProvider
       updatedAt: Date.now(),
       isLoading: true,
       loadingTitle: "Forking session...",
+      newSession: true,
     };
 
     this.openSessions.set(tempSessionId, tempSessionTab);
@@ -964,7 +967,8 @@ export class ChatViewProvider
           agentId,
           newSessionId,
           cwd,
-          newTitle
+          newTitle,
+          { newSession: true }
         );
 
         const realSessionTab: SessionTab = {
@@ -976,6 +980,7 @@ export class ChatViewProvider
           updatedAt: Date.now(),
           isLoading: true,
           loadingTitle: "Forking session...",
+          newSession: true,
         };
 
         // Preserve tab order: replace temp entry in-place rather than delete+set (which would move tab to end)
@@ -1124,21 +1129,21 @@ export class ChatViewProvider
     this.openSessions.delete(sessionId);
     this.userMessageBuffers.delete(sessionId);
 
-    // If the session was never used (blank: default title, no user message),
+    // If the session was never used (newSession === true),
     // remove it from persistence so it does not appear in history. Closing a
-    // blank session should be as if it was never created.
+    // new session should be as if it was never created.
     try {
       const cached =
         (await this.sessionManager.getStore(agentId).readOne(sessionId)) ??
         (await this.sessionManager.findSession(sessionId));
-      if (cached && isBlankSession(cached)) {
+      if (cached && isNewSession(cached)) {
         await this.sessionManager.deleteSession(
           cached.agentId || agentId,
           sessionId
         );
       }
     } catch {
-      // ignore blank-session cleanup failure
+      // ignore new-session cleanup failure
     }
 
     this.postMessage({
@@ -1791,31 +1796,44 @@ export class ChatViewProvider
     const resolvedSessionId = sessionId;
     if (!this.openSessions.has(resolvedSessionId)) return;
 
-    // --- First-message title fallback ---
-    // If the tab still has the default title, use the first user message
-    // as the session name. Agents that send session_info_update will
-    // overwrite this later.
-    const isFirstMessage = activeSession.title.startsWith("Session ");
-    if (isFirstMessage && text.trim().length > 0) {
+    // --- newSession handling ---
+    const stored = await this.sessionManager.findSession(resolvedSessionId);
+    const isNew =
+      (stored ? isNewSession(stored) : false) ||
+      activeSession.newSession === true;
+    if (isNew) {
       const newTitle =
-        text.trim().length > 30
-          ? text.trim().substring(0, 30) + "..."
-          : text.trim();
-
-      activeSession.title = newTitle;
-
-      await this.sessionManager.recordSession(
-        agentId,
-        resolvedSessionId,
-        cwd,
-        newTitle
-      );
-
+        text.trim().length > 0 && activeSession.title.startsWith("Session ")
+          ? text.trim().length > 30
+            ? text.trim().substring(0, 30) + "..."
+            : text.trim()
+          : undefined;
+      if (newTitle !== undefined) {
+        activeSession.title = newTitle;
+      }
+      activeSession.newSession = false;
+      if (stored) {
+        const effectiveAgentId = stored.agentId || agentId;
+        await this.sessionManager.markSessionUsed(
+          effectiveAgentId,
+          resolvedSessionId,
+          newTitle
+        );
+      } else {
+        await this.sessionManager.recordSession(
+          agentId,
+          resolvedSessionId,
+          cwd,
+          newTitle,
+          { newSession: false }
+        );
+      }
       this.postMessage({
         type: "sessionUpdated",
         agentId,
         sessionId: resolvedSessionId,
         title: newTitle,
+        newSession: false,
       });
     }
 

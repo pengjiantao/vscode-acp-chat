@@ -30,6 +30,8 @@ export interface SessionInfo {
   updatedAt: string;
   /** Optional extra metadata that a concrete manager may attach. */
   meta?: Record<string, unknown>;
+  /** True if the session has been created but no user message has been sent yet. Undefined is treated as false for historical records. */
+  newSession?: boolean;
 }
 
 /** A locally persisted session record. */
@@ -42,12 +44,17 @@ export interface StoredSessionRecord {
   createdAt: string;
   /** ISO-8601 timestamp of the last recorded activity. */
   updatedAt: string;
+  /** True if the session has been created but no user message has been sent yet. Undefined is treated as false for historical records. */
+  newSession?: boolean;
 }
 
-export function isBlankSession(record: StoredSessionRecord): boolean {
-  if (!record.title || record.title.trim() === "") return true;
-  if (record.title === "New session") return true;
-  return record.title === `Session ${record.sessionId}`;
+export function isNewSession(
+  record:
+    | Pick<StoredSessionRecord, "newSession">
+    | Pick<SessionInfo, "newSession">
+    | Pick<import("../views/webview/types").SessionTab, "newSession">
+): boolean {
+  return record.newSession === true;
 }
 
 /** Result of loading a session. */
@@ -187,11 +194,11 @@ export function globalStateSessionStore(
         cache.set(record.sessionId, record);
       }
     }
-    // Purge blank sessions created but never used (no user message sent).
-    // Such sessions have default title `Session ${sessionId}` and should be hidden
+    // Purge new sessions that never received a user message.
+    // Such sessions have newSession === true and should be hidden
     // from history and removed from persistence on next initialization.
     for (const [sid, rec] of cache.entries()) {
-      if (isBlankSession(rec)) {
+      if (isNewSession(rec)) {
         cache.delete(sid);
         globalState.update(`${prefix}.${sid}`, undefined);
       }
@@ -275,12 +282,17 @@ export class LocalSessionManager {
 
   /**
    * Records or updates a session record in the agent's store.
+   *
+   * @param title - human-readable title; if omitted a default `Session ${id}` is used
+   * @param options.newSession - explicit new-session flag; defaults to `title === undefined`
+   *   (fork and other explicit-title new sessions should pass `{ newSession: true }`)
    */
   async recordSession(
     agentId: string,
     sessionId: string,
     cwd: string,
-    title?: string
+    title?: string,
+    options?: { newSession?: boolean }
   ): Promise<void> {
     const now = new Date().toISOString();
     const store = this.getStore(agentId);
@@ -292,6 +304,9 @@ export class LocalSessionManager {
       if (title !== undefined) {
         existing.title = title;
       }
+      if (options?.newSession !== undefined) {
+        existing.newSession = options.newSession;
+      }
       await store.writeOne(existing);
     } else {
       await store.writeOne({
@@ -301,8 +316,36 @@ export class LocalSessionManager {
         cwd,
         createdAt: now,
         updatedAt: now,
+        newSession: options?.newSession ?? title === undefined,
       });
     }
+  }
+
+  /**
+   * Mark a session as used (no longer new) and optionally update its title.
+   * Encapsulates the `findSession → mutate → writeOne` dance so callers
+   * don't bypass `LocalSessionManager` boundaries or write to the wrong
+   * per-agent store.
+   */
+  async markSessionUsed(
+    agentId: string,
+    sessionId: string,
+    newTitle?: string
+  ): Promise<void> {
+    const existing =
+      (await this.getStore(agentId).readOne(sessionId)) ??
+      (await this.findSession(sessionId));
+    if (!existing) return;
+    const targetAgentId = existing.agentId || agentId;
+    const store = this.getStore(targetAgentId);
+    // Re-read from the canonical store to ensure cache coherence after findSession fallback
+    const record = (await store.readOne(sessionId)) ?? existing;
+    record.newSession = false;
+    if (newTitle !== undefined) {
+      record.title = newTitle;
+    }
+    record.updatedAt = new Date().toISOString();
+    await store.writeOne(record);
   }
 
   /**
@@ -334,8 +377,7 @@ export class LocalSessionManager {
     const store = this.getStore(agentId);
     const sessions = await store.read();
     return sessions
-      .filter((s) => !isBlankSession(s))
-      .filter((s) => !cwd || s.cwd === cwd)
+      .filter((s) => !isNewSession(s) && (!cwd || s.cwd === cwd))
       .sort(
         (a, b) =>
           new Date(b.updatedAt).getTime() - new Date(a.updatedAt).getTime()
@@ -346,6 +388,7 @@ export class LocalSessionManager {
         title: s.title,
         cwd: s.cwd,
         updatedAt: s.updatedAt,
+        newSession: s.newSession,
       }));
   }
 
@@ -357,7 +400,7 @@ export class LocalSessionManager {
    * list so that un-instantiated agents are also loaded on first call;
    * subsequent calls reuse the cached stores without re-scanning `globalState`.
    *
-   * Blank sessions (never sent a message, default title) are filtered out.
+   * New sessions (never sent a message) are filtered out.
    */
   async listAllSessions(
     cwd: string | undefined,
@@ -372,7 +415,7 @@ export class LocalSessionManager {
       const store = this.getStore(agentId);
       const records = await store.read();
       for (const record of records) {
-        if (isBlankSession(record)) continue;
+        if (isNewSession(record)) continue;
         if (seenSessionIds.has(record.sessionId)) continue;
         if (cwd && record.cwd !== cwd) continue;
         seenSessionIds.add(record.sessionId);
@@ -382,6 +425,7 @@ export class LocalSessionManager {
           title: record.title,
           cwd: record.cwd,
           updatedAt: record.updatedAt,
+          newSession: record.newSession,
         });
       }
     }
@@ -395,9 +439,9 @@ export class LocalSessionManager {
   /**
    * Finds a session record across active stores or persistent storage.
    *
-   * Note: blank sessions are not filtered here; callers that present history
+   * Note: new sessions are not filtered here; callers that present history
    * (listSessions/listAllSessions) filter them, while internal callers such as
-   * close-time cleanup need to see the raw blank record to delete it.
+   * close-time cleanup need to see the raw new session record to delete it.
    */
   async findSession(
     sessionId: string

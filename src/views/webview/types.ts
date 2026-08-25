@@ -154,6 +154,7 @@ export interface SessionTab {
   isLoading?: boolean;
   loadingTitle?: string;
   error?: string;
+  newSession?: boolean;
 }
 
 export interface AgentItem {
@@ -195,6 +196,7 @@ export interface ExtensionMessage {
   sessions?: SessionTab[];
   activeSessionId?: string | null;
   session?: SessionTab;
+  newSession?: boolean;
   agents?: AgentItem[];
   modes?: {
     availableModes: Array<{

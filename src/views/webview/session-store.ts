@@ -20,6 +20,7 @@ export interface SessionData {
   loadingTitle?: string;
   error?: string;
   hasUnread: boolean;
+  newSession?: boolean;
   modes: SessionModeState | null;
   models: SessionModelState | null;
   genericConfigOptions: GenericConfigOption[];
@@ -105,6 +106,7 @@ export class SessionStore {
         loadingTitle: session.loadingTitle,
         error: session.error,
         hasUnread: false,
+        newSession: session.newSession,
         modes: null,
         models: null,
         genericConfigOptions: [],
@@ -124,6 +126,8 @@ export class SessionStore {
       if (session.loadingTitle !== undefined)
         data.loadingTitle = session.loadingTitle;
       if (session.error !== undefined) data.error = session.error;
+      if (session.newSession !== undefined)
+        data.newSession = session.newSession;
     }
     return data;
   }
@@ -171,6 +175,8 @@ export class SessionStore {
           if (msg.session.agentName) existing.agentName = msg.session.agentName;
           if (msg.session.title) existing.title = msg.session.title;
           existing.isLoading = msg.session.isLoading ?? false;
+          if (msg.session.newSession !== undefined)
+            existing.newSession = msg.session.newSession;
         } else {
           existing.isLoading = false;
         }
@@ -419,6 +425,25 @@ export class SessionStore {
         if (msg.title) {
           session.title = msg.title;
           changedKeys.push("title");
+        }
+        break;
+
+      case "sessionUpdated":
+        if (msg.title) {
+          session.title = msg.title;
+          changedKeys.push("title");
+        }
+        if (msg.agentName) {
+          session.agentName = msg.agentName;
+          changedKeys.push("agentName");
+        }
+        if (msg.newSession !== undefined) {
+          session.newSession = msg.newSession;
+          changedKeys.push("newSession");
+        }
+        if (msg.isLoading !== undefined) {
+          session.isLoading = msg.isLoading;
+          changedKeys.push("isLoading");
         }
         break;
     }
