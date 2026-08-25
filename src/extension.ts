@@ -448,7 +448,7 @@ function updateStatusBar(): void {
         ? "1 session"
         : `${agent.activeSessions} sessions`;
     tooltip.appendMarkdown(
-      `- ${icon} **${escapeMarkdownLabel(agent.name)}** \`${escapeMarkdownLabel(agent.id)}\` · ${sessions}\n\n`
+      `- ${icon} **${escapeMarkdownLabel(agent.name)}** \`${agent.id}\` · ${sessions}\n\n`
     );
   }
   tooltip.appendMarkdown(`---\n\n*Click to open chat*`);
