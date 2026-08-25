@@ -2542,6 +2542,7 @@ suite("ChatViewProvider", () => {
         agentId: "test-agent",
         agentName: "Test Agent",
         title: `Session ${sessionId}`,
+        newSession: true,
       });
 
       await (provider as any).handleUserMessage(
@@ -2561,6 +2562,7 @@ suite("ChatViewProvider", () => {
       );
       assert.ok(titleMsg, "should post sessionUpdated with title");
       assert.strictEqual(titleMsg.title, "Fix the login bug in auth modu...");
+      assert.strictEqual(titleMsg.newSession, false);
     });
 
     test("truncates title to 30 chars with ... for long messages", async () => {
@@ -2582,6 +2584,7 @@ suite("ChatViewProvider", () => {
         agentId: "test-agent",
         agentName: "Test Agent",
         title: `Session ${sessionId}`,
+        newSession: true,
       });
 
       const longMessage =
@@ -2601,6 +2604,7 @@ suite("ChatViewProvider", () => {
       );
       assert.ok(titleMsg);
       assert.strictEqual(titleMsg.title, "This is a very long message th...");
+      assert.strictEqual(titleMsg.newSession, false);
     });
 
     test("does not update title when agent already set it", async () => {
