@@ -182,7 +182,12 @@ export class FileHandler {
       await vscode.workspace.fs.writeFile(uri, content);
 
       // 5. Record the change so the diff view / rollback can present it.
-      this.diffManager.recordChange(params.path, oldContent, params.content);
+      this.diffManager.recordChange(
+        params.sessionId,
+        params.path,
+        oldContent,
+        params.content
+      );
 
       return {};
     } catch (error) {

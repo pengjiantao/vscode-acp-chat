@@ -9,7 +9,7 @@ import {
   getFirstAvailableAgent,
   getAgentsWithStatus,
 } from "../acp/agents";
-import { DiffManager } from "../acp/diff-manager";
+import { DiffManager, LEGACY_SESSION } from "../acp/diff-manager";
 import { FileHandler } from "../acp/file-handler";
 import { TerminalHandler } from "../acp/terminal-handler";
 import {
@@ -289,13 +289,16 @@ export class ChatViewProvider
       this.wireClientHandlers(client, agentId);
     });
 
-    this.diffManager.onDidChange((changes) => {
+    this.diffManager.onDidChange((sessionId, changes) => {
       const config = vscode.workspace.getConfiguration("vscode-acp-chat");
       const enabled = config.get<boolean>("enableDiffSummary", true);
       if (enabled) {
         this.postMessage({
           type: "diffSummary",
-          sessionId: this.activeSessionId ?? undefined,
+          sessionId:
+            sessionId === LEGACY_SESSION
+              ? (this.activeSessionId ?? undefined)
+              : sessionId,
           changes: changes.map((c) => ({
             path: c.path,
             relativePath: vscode.workspace.asRelativePath(c.path),
@@ -404,8 +407,15 @@ export class ChatViewProvider
 
   public provideTextDocumentContent(uri: vscode.Uri): string {
     const path = uri.path;
-    const changes = this.diffManager.getPendingChanges();
-    const change = changes.find((c) => c.path === path);
+    // Prefer active session's diff, fallback to any session for legacy URIs without session query
+    let change: import("../acp/diff-manager").FileChange | undefined;
+    const active = this.activeSessionId;
+    if (active) {
+      change = this.diffManager.getChange(active, path);
+    }
+    if (!change) {
+      change = this.diffManager.getChangeForAny(path);
+    }
     return change?.oldText || "";
   }
 
@@ -674,32 +684,38 @@ export class ChatViewProvider
 
         case "reviewDiff": {
           if (message.path) {
-            await this.handleReviewDiff(message.path);
+            await this.handleReviewDiff(message.path, message.sessionId);
           }
           break;
         }
 
         case "acceptDiff": {
           if (message.path) {
-            this.diffManager.accept(message.path);
+            const sid = message.sessionId || this.activeSessionId;
+            if (sid) this.diffManager.accept(sid, message.path);
           }
           break;
         }
 
         case "rollbackDiff": {
           if (message.path) {
-            await this.diffManager.rollback(message.path);
+            const sid = message.sessionId || this.activeSessionId;
+            if (sid) await this.diffManager.rollback(sid, message.path);
           }
           break;
         }
 
         case "acceptAllDiffs": {
-          this.diffManager.acceptAll();
+          const sid = message.sessionId || this.activeSessionId;
+          if (sid) this.diffManager.acceptAll(sid);
+
           break;
         }
 
         case "rollbackAllDiffs": {
-          await this.diffManager.rollbackAll();
+          const sid = message.sessionId || this.activeSessionId;
+          if (sid) await this.diffManager.rollbackAll(sid);
+
           break;
         }
       }
@@ -1128,6 +1144,7 @@ export class ChatViewProvider
     this.agentPool.unregisterSession(agentId, sessionId);
     this.openSessions.delete(sessionId);
     this.userMessageBuffers.delete(sessionId);
+    this.diffManager.deleteSession(sessionId);
 
     // If the session was never used (newSession === true),
     // remove it from persistence so it does not appear in history. Closing a
@@ -2381,9 +2398,21 @@ export class ChatViewProvider
     return update.status === "completed" || update.status === "failed";
   }
 
-  private async handleReviewDiff(path: string): Promise<void> {
-    const changes = this.diffManager.getPendingChanges();
-    const change = changes.find((c) => c.path === path);
+  private async handleReviewDiff(
+    path: string,
+    sessionId?: string
+  ): Promise<void> {
+    const targetSessionId = sessionId || this.activeSessionId || undefined;
+    let change: import("../acp/diff-manager").FileChange | undefined;
+    if (targetSessionId) {
+      change = this.diffManager.getChange(targetSessionId, path);
+    }
+    if (!change) {
+      // fallback to any session (handles legacy or cross-session preview)
+      change =
+        this.diffManager.getChangeForAny(path) ||
+        this.diffManager.getAllPendingChanges().find((c) => c.path === path);
+    }
     if (change) {
       const uri = vscode.Uri.file(path);
       if (change.oldText === null) {
