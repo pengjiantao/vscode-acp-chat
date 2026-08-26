@@ -29,6 +29,7 @@ export class DiffManager {
   > = [];
   private fileWatcher: vscode.FileSystemWatcher;
 
+  /** Create the file-system watcher used to auto-remove pending new-file changes when deleted externally. */
   constructor() {
     this.fileWatcher = vscode.workspace.createFileSystemWatcher("**/*");
     this.fileWatcher.onDidDelete((uri) => {
@@ -42,6 +43,10 @@ export class DiffManager {
     });
   }
 
+  /**
+   * Register a listener invoked whenever pending changes for a session change.
+   * Returns a disposable that removes the listener on dispose.
+   */
   public onDidChange(
     callback: (sessionId: string, changes: FileChange[]) => void
   ): vscode.Disposable {
@@ -55,6 +60,7 @@ export class DiffManager {
     };
   }
 
+  /** Lazily create and return the per-session change map. */
   private getSessionMap(sessionId: string): Map<string, FileChange> {
     let map = this.sessionChanges.get(sessionId);
     if (!map) {
@@ -64,6 +70,7 @@ export class DiffManager {
     return map;
   }
 
+  /** Fan out the pending changes for a session to all listeners, swallowing per-listener errors. */
   private notify(sessionId: string): void {
     const pending = this.getPendingChanges(sessionId);
     this.onDidChangeCallbacks.forEach((cb) => {
@@ -75,6 +82,11 @@ export class DiffManager {
     });
   }
 
+  /**
+   * Record or update a pending file change for a session. If a pending change
+   * already exists for the path, only newText is overwritten to preserve the
+   * original oldText used for rollback.
+   */
   public recordChange(
     sessionId: string,
     path: string,
@@ -94,12 +106,14 @@ export class DiffManager {
     this.notify(sessionId);
   }
 
+  /** Return all pending (not yet accepted/rolled back) changes for a session. */
   public getPendingChanges(sessionId: string): FileChange[] {
     const map = this.sessionChanges.get(sessionId);
     if (!map) return [];
     return Array.from(map.values()).filter((c) => c.status === "pending");
   }
 
+  /** Return every pending change across all sessions, sorted by file path. */
   public getAllPendingChanges(): FileChange[] {
     const all: FileChange[] = [];
     for (const map of this.sessionChanges.values()) {
@@ -109,10 +123,12 @@ export class DiffManager {
     return all;
   }
 
+  /** Look up a single change by session id and path. */
   public getChange(sessionId: string, path: string): FileChange | undefined {
     return this.sessionChanges.get(sessionId)?.get(path);
   }
 
+  /** Look up a change for a path across all sessions (first match wins). */
   public getChangeForAny(path: string): FileChange | undefined {
     for (const map of this.sessionChanges.values()) {
       const c = map.get(path);
@@ -121,6 +137,7 @@ export class DiffManager {
     return undefined;
   }
 
+  /** Mark a pending change as accepted (kept on disk). Throws if sessionId or path is missing. */
   public accept(sessionId: string, path: string): void {
     if (!sessionId || !path)
       throw new Error("DiffManager.accept: sessionId and path are required");
@@ -132,12 +149,14 @@ export class DiffManager {
     }
   }
 
+  /** Revert a pending change on disk and mark it rolled back. Throws if sessionId or path is missing. */
   public async rollback(sessionId: string, path: string): Promise<void> {
     if (!sessionId || !path)
       throw new Error("DiffManager.rollback: sessionId and path are required");
     await this.rollbackForSession(sessionId, path);
   }
 
+  /** Internal rollback: delete newly-created files or restore oldText for edited files, then mark rolled back. */
   private async rollbackForSession(
     sessionId: string,
     path: string
@@ -172,6 +191,7 @@ export class DiffManager {
     }
   }
 
+  /** Drop a change from tracking. Does not modify the file on disk. */
   public removeChange(sessionId: string, path: string): void {
     if (!sessionId || !path)
       throw new Error(
@@ -181,6 +201,7 @@ export class DiffManager {
     if (map?.delete(path)) this.notify(sessionId);
   }
 
+  /** Accept every pending change in a session. Throws if sessionId is missing. */
   public acceptAll(sessionId: string): void {
     if (!sessionId)
       throw new Error("DiffManager.acceptAll: sessionId is required");
@@ -192,6 +213,7 @@ export class DiffManager {
     }
   }
 
+  /** Accept every pending change across all sessions. */
   public acceptAllAcrossSessions(): void {
     for (const [sid, map] of this.sessionChanges.entries()) {
       let changed = false;
@@ -204,6 +226,7 @@ export class DiffManager {
     }
   }
 
+  /** Roll back every pending change in a session. Throws if sessionId is missing. */
   public async rollbackAll(sessionId: string): Promise<void> {
     if (!sessionId)
       throw new Error("DiffManager.rollbackAll: sessionId is required");
@@ -211,6 +234,7 @@ export class DiffManager {
     for (const ch of pending) await this.rollbackForSession(sessionId, ch.path);
   }
 
+  /** Roll back every pending change across all sessions. */
   public async rollbackAllAcrossSessions(): Promise<void> {
     for (const sid of Array.from(this.sessionChanges.keys())) {
       const pending = this.getPendingChanges(sid);
@@ -218,6 +242,7 @@ export class DiffManager {
     }
   }
 
+  /** Remove all tracked changes for a session. Throws if sessionId is missing. */
   public clear(sessionId: string): void {
     if (!sessionId) throw new Error("DiffManager.clear: sessionId is required");
     const map = this.sessionChanges.get(sessionId);
@@ -227,6 +252,7 @@ export class DiffManager {
     }
   }
 
+  /** Remove all tracked changes across all sessions and notify each session. */
   public clearAll(): void {
     const sids = Array.from(this.sessionChanges.keys());
     this.sessionChanges.clear();
@@ -239,19 +265,23 @@ export class DiffManager {
     }
   }
 
+  /** Clear and fully remove a session's change tracking. */
   public deleteSession(sessionId: string): void {
     this.clear(sessionId);
     this.sessionChanges.delete(sessionId);
   }
 
+  /** Whether a session has no pending changes. */
   public isEmpty(sessionId: string): boolean {
     return this.getPendingChanges(sessionId).length === 0;
   }
 
+  /** Whether any session has pending changes. */
   public isEmptyAll(): boolean {
     return this.getAllPendingChanges().length === 0;
   }
 
+  /** Stop watching the filesystem and dispose the watcher. */
   public dispose(): void {
     if (this.fileWatcher) this.fileWatcher.dispose();
   }

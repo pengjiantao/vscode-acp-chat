@@ -401,6 +401,10 @@ export class ACPClient {
   private debugConfigListener: vscode.Disposable | null = null;
   private mcpServerConfigs: McpServerConfig[] = [];
 
+  /**
+   * Construct a client. Accepts either a bare AgentConfig (legacy) or
+   * ACPClientOptions (preferred). Subscribes to the debug setting.
+   */
   constructor(options?: ACPClientOptions | AgentConfig) {
     if (options && "id" in options) {
       this.agentConfig = options;
@@ -416,6 +420,7 @@ export class ACPClient {
     this.watchDebugConfiguration();
   }
 
+  /** Swap the active agent config, tearing down any existing connection first. */
   setAgent(config: AgentConfig): void {
     if (this.state !== "disconnected") {
       this.dispose();
@@ -424,72 +429,88 @@ export class ACPClient {
     this.agentConfig = config;
   }
 
+  /** Return the active agent's id. */
   getAgentId(): string {
     return this.agentConfig.id;
   }
 
+  /** Return the active agent's display name. */
   getAgentName(): string {
     return this.agentConfig.name;
   }
 
+  /** Register a connection-state-change listener. Returns an unsubscribe function. */
   setOnStateChange(callback: StateChangeCallback): () => void {
     this.stateChangeListeners.add(callback);
     return () => this.stateChangeListeners.delete(callback);
   }
 
+  /** Register a session-update listener. Returns an unsubscribe function. */
   setOnSessionUpdate(callback: SessionUpdateCallback): () => void {
     this.sessionUpdateListeners.add(callback);
     return () => this.sessionUpdateListeners.delete(callback);
   }
 
+  /** Register a listener for the agent process's stderr output. Returns an unsubscribe function. */
   setOnStderr(callback: StderrCallback): () => void {
     this.stderrListeners.add(callback);
     return () => this.stderrListeners.delete(callback);
   }
 
+  /** Register the handler invoked when the agent requests to read a text file. */
   setOnReadTextFile(callback: ReadTextFileCallback): void {
     this.readTextFileHandler = callback;
   }
 
+  /** Register the handler invoked when the agent requests to write a text file. */
   setOnWriteTextFile(callback: WriteTextFileCallback): void {
     this.writeTextFileHandler = callback;
   }
 
+  /** Register the handler invoked when the agent requests to create a terminal. */
   setOnCreateTerminal(callback: CreateTerminalCallback): void {
     this.createTerminalHandler = callback;
   }
 
+  /** Register the handler invoked when the agent requests terminal output. */
   setOnTerminalOutput(callback: TerminalOutputCallback): void {
     this.terminalOutputHandler = callback;
   }
 
+  /** Register the handler invoked when the agent waits for a terminal to exit. */
   setOnWaitForTerminalExit(callback: WaitForTerminalExitCallback): void {
     this.waitForTerminalExitHandler = callback;
   }
 
+  /** Register the handler invoked when the agent requests to kill a terminal. */
   setOnKillTerminalCommand(callback: KillTerminalCommandCallback): void {
     this.killTerminalCommandHandler = callback;
   }
 
+  /** Register the handler invoked when the agent releases a terminal. */
   setOnReleaseTerminal(callback: ReleaseTerminalCallback): void {
     this.releaseTerminalHandler = callback;
   }
 
+  /** Register a permission-request listener. Returns an unsubscribe function. */
   setOnPermissionRequest(callback: PermissionCallback): () => void {
     this.permissionRequestListeners.add(callback);
     return () => this.permissionRequestListeners.delete(callback);
   }
 
+  /** Register an elicitation-request listener. Returns an unsubscribe function. */
   setOnElicitationRequest(callback: ElicitationCallback): () => void {
     this.elicitationRequestListeners.add(callback);
     return () => this.elicitationRequestListeners.delete(callback);
   }
 
+  /** Register a listener for completed elicitation notifications. Returns an unsubscribe function. */
   setOnElicitationComplete(callback: ElicitationCompleteCallback): () => void {
     this.elicitationCompleteListeners.add(callback);
     return () => this.elicitationCompleteListeners.delete(callback);
   }
 
+  /** Reload MCP server configs from settings, honoring the passMcpServers toggle. */
   async reloadMcpServers(): Promise<void> {
     const passMcpServers = vscode.workspace
       .getConfiguration("vscode-acp-chat")
@@ -501,20 +522,24 @@ export class ACPClient {
     }
   }
 
+  /** Whether the client is currently connected. */
   isConnected(): boolean {
     return this.state === "connected";
   }
 
+  /** Return the current connection state. */
   getState(): ACPConnectionState {
     return this.state;
   }
 
+  /** Read the vscode-acp-chat.debug setting. */
   private readDebugLoggingEnabled(): boolean {
     return vscode.workspace
       .getConfiguration("vscode-acp-chat")
       .get<boolean>("debug", true);
   }
 
+  /** Subscribe once to debug-setting changes and cache the enabled flag. */
   private watchDebugConfiguration(): void {
     this.debugLoggingEnabled = this.readDebugLoggingEnabled();
     if (this.debugConfigListener) {
@@ -530,6 +555,7 @@ export class ACPClient {
     );
   }
 
+  /** Safe JSON.stringify that renders BigInt and tolerates circular references, for debug logging. */
   private stringifyForDebugLog(value: unknown): string {
     const seen = new WeakSet<object>();
     return JSON.stringify(value, (_key, item) => {
@@ -546,6 +572,7 @@ export class ACPClient {
     });
   }
 
+  /** Emit the raw session/update payload to the debug log when debug logging is enabled. */
   private logRawSessionUpdate(params: SessionNotification): void {
     if (!this.debugLoggingEnabled) {
       return;
@@ -555,6 +582,11 @@ export class ACPClient {
     );
   }
 
+  /**
+   * Convert workspace MCP configs into ACP McpServer[] entries, dropping
+   * http/sse servers the agent's advertised capabilities don't support and
+   * de-duplicating names per request.
+   */
   private filterAndConvertMcpServers(
     configs: McpServerConfig[],
     mcpCapabilities: McpCapabilities | undefined
@@ -587,6 +619,7 @@ export class ACPClient {
     return result;
   }
 
+  /** Sanitize a server name and assign a unique variant within the given request's name set. */
   private normalizeMcpServerName(
     server: McpServer,
     usedMcpNames: Set<string>
@@ -603,6 +636,11 @@ export class ACPClient {
     return { ...server, name: uniqueName };
   }
 
+  /**
+   * Spawn the agent process, establish the NDJSON ACP stream, register all
+   * client-side request/notification handlers, and run `initialize`.
+   * Throws if already connected or the agent is unavailable.
+   */
   async connect(cwd?: string): Promise<InitializeResponse> {
     if (this.state === "connected" || this.state === "connecting") {
       throw new Error("Already connected or connecting");
@@ -1101,6 +1139,10 @@ export class ACPClient {
     return response;
   }
 
+  /**
+   * Route a permission request to registered listeners; auto-approve with the
+   * first allow option, or cancel if no listener responds.
+   */
   async handleRequestPermission(
     params: RequestPermissionRequest
   ): Promise<RequestPermissionResponse> {
@@ -1136,6 +1178,7 @@ export class ACPClient {
     };
   }
 
+  /** Route an elicitation request to listeners; decline if none handle it. */
   async handleElicitationRequest(
     params: CreateElicitationRequest
   ): Promise<CreateElicitationResponse> {
@@ -1155,6 +1198,7 @@ export class ACPClient {
     return { action: "decline" };
   }
 
+  /** Forward a completed elicitation notification to all listeners. */
   handleElicitationComplete(
     notification: CompleteElicitationNotification
   ): void {
@@ -1167,6 +1211,10 @@ export class ACPClient {
     });
   }
 
+  /**
+   * Create a new ACP session in the given working directory, passing the
+   * filtered MCP servers, and cache its model/mode metadata.
+   */
   async newSession(workingDirectory: string): Promise<NewSessionResponse> {
     if (!this.agentCtx) {
       throw new Error("Not connected");
@@ -1209,6 +1257,7 @@ export class ACPClient {
     return response;
   }
 
+  /** Resolve a session id, defaulting to the sole active session or throwing on ambiguity. */
   private resolveSessionId(sessionId?: string): string {
     if (sessionId) return sessionId;
     if (this.sessionMetadataMap.size === 1) {
@@ -1222,14 +1271,17 @@ export class ACPClient {
     );
   }
 
+  /** Return cached session metadata (modes/models/generic config/commands) or null. */
   getSessionMetadata(sessionId: string): SessionMetadata | null {
     return this.sessionMetadataMap.get(sessionId) ?? null;
   }
 
+  /** Return the last recorded context-usage update for a session, if any. */
   getLastUsageUpdate(sessionId: string): ContextUsageUpdate | null {
     return this.getSessionMetadata(sessionId)?.lastUsageUpdate ?? null;
   }
 
+  /** Record the latest context-usage update for a session. */
   setLastUsageUpdate(payload: ContextUsageUpdate, sessionId: string): void {
     const meta = this.getSessionMetadata(sessionId);
     if (!meta) return;
@@ -1240,6 +1292,7 @@ export class ACPClient {
     };
   }
 
+  /** Clear the cached context-usage update for a session. */
   clearLastUsageUpdate(sessionId: string): void {
     const meta = this.getSessionMetadata(sessionId);
     if (meta) {
@@ -1263,6 +1316,10 @@ export class ACPClient {
     meta.genericConfigOptions = converted.generic;
   }
 
+  /**
+   * Switch the agent mode, preferring setConfigOption and falling back to the
+   * legacy setMode method for older agents.
+   */
   async setMode(modeId: string, sessionId?: string): Promise<void> {
     if (!this.agentCtx) {
       throw new Error("Not connected");
@@ -1298,6 +1355,7 @@ export class ACPClient {
     }
   }
 
+  /** Switch the agent model via setConfigOption and refresh cached metadata. */
   async setModel(modelId: string, sessionId?: string): Promise<void> {
     if (!this.agentCtx) {
       throw new Error("Not connected");
@@ -1321,6 +1379,7 @@ export class ACPClient {
     }
   }
 
+  /** Set an arbitrary session config option and refresh cached metadata. */
   async setConfigOption(
     configId: string,
     value: string,
@@ -1347,6 +1406,10 @@ export class ACPClient {
     }
   }
 
+  /**
+   * Send a prompt to the agent. Serializes mentions into context text, attaches
+   * images as prompt items, and resolves the target session automatically.
+   */
   async sendMessage(
     message: string,
     images: string[] = [],
@@ -1408,6 +1471,7 @@ export class ACPClient {
     }
   }
 
+  /** Request cancellation of the current prompt for a session (best-effort). */
   async cancel(sessionId?: string): Promise<void> {
     if (!this.agentCtx) return;
     try {
@@ -1501,6 +1565,7 @@ export class ACPClient {
     };
   }
 
+  /** Notify the agent that a document was opened (NES), fanning out to all sessions unless a session id is given. */
   async notifyDidOpenDocument(params: {
     uri: string;
     text: string;
@@ -1531,6 +1596,7 @@ export class ACPClient {
     );
   }
 
+  /** Notify the agent of document edits (NES), fanning out to all sessions unless a session id is given. */
   async notifyDidChangeDocument(params: {
     uri: string;
     contentChanges: Array<{ range?: Range | null; text: string }>;
@@ -1559,6 +1625,7 @@ export class ACPClient {
     );
   }
 
+  /** Notify the agent that a document was closed (NES), fanning out to all sessions unless a session id is given. */
   async notifyDidCloseDocument(params: {
     uri: string;
     sessionId?: string;
@@ -1583,6 +1650,7 @@ export class ACPClient {
     );
   }
 
+  /** Notify the agent that a document was saved (NES), fanning out to all sessions unless a session id is given. */
   async notifyDidSaveDocument(params: {
     uri: string;
     sessionId?: string;
@@ -1607,6 +1675,7 @@ export class ACPClient {
     );
   }
 
+  /** Notify the agent that a document gained focus (NES), fanning out to all sessions unless a session id is given. */
   async notifyDidFocusDocument(params: {
     uri: string;
     position: Position;

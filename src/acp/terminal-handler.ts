@@ -35,6 +35,10 @@ export class TerminalHandler {
   private terminals: Map<string, ManagedTerminal> = new Map();
   private terminalCounter = 0;
 
+  /**
+   * Spawn a managed terminal for the agent (cwd defaults to the first workspace
+   * folder or HOME). Returns a terminalId used by all other handlers.
+   */
   async handleCreateTerminal(
     params: CreateTerminalRequest
   ): Promise<CreateTerminalResponse> {
@@ -115,6 +119,10 @@ export class TerminalHandler {
     return { terminalId };
   }
 
+  /**
+   * Return the captured output (capped at outputByteLimit) and exit status for
+   * a terminal. Throws if the terminalId is unknown.
+   */
   async handleTerminalOutput(
     params: TerminalOutputRequest
   ): Promise<TerminalOutputResponse> {
@@ -137,6 +145,7 @@ export class TerminalHandler {
     };
   }
 
+  /** Resolve once the terminal's process has exited, returning its exit code and signal. */
   async handleWaitForTerminalExit(
     params: WaitForTerminalExitRequest
   ): Promise<WaitForTerminalExitResponse> {
@@ -153,6 +162,7 @@ export class TerminalHandler {
     };
   }
 
+  /** Send SIGTERM (then SIGKILL after a delay) to a terminal's process tree. */
   async handleKillTerminalCommand(
     params: KillTerminalRequest
   ): Promise<KillTerminalResponse> {
@@ -165,6 +175,10 @@ export class TerminalHandler {
     return {};
   }
 
+  /**
+   * Kill the terminal process and remove it from tracking. Safe to call with an
+   * unknown terminalId (returns an empty response).
+   */
   async handleReleaseTerminal(
     params: ReleaseTerminalRequest
   ): Promise<ReleaseTerminalResponse> {
@@ -178,6 +192,7 @@ export class TerminalHandler {
     return {};
   }
 
+  /** Kill every managed terminal and clear tracking. */
   dispose(): void {
     for (const terminal of this.terminals.values()) {
       this.killTerminalProcess(terminal);
@@ -185,6 +200,7 @@ export class TerminalHandler {
     this.terminals.clear();
   }
 
+  /** Append output to a terminal, truncating from the front once the byte limit is exceeded. */
   private appendTerminalOutput(terminal: ManagedTerminal, text: string): void {
     terminal.output += text;
     if (terminal.outputByteLimit !== null) {
@@ -198,6 +214,10 @@ export class TerminalHandler {
     }
   }
 
+  /**
+   * Request a clean SIGTERM for the terminal's process tree, scheduling a
+   * SIGKILL escalation if the process hasn't exited within FORCE_KILL_DELAY_MS.
+   */
   private killTerminalProcess(terminal: ManagedTerminal): void {
     if (terminal.hasExited || !terminal.proc?.pid) {
       return;
@@ -217,6 +237,7 @@ export class TerminalHandler {
     }
   }
 
+  /** Forward a signal to the terminal's whole process tree. */
   private sendSignalToTerminalProcess(
     proc: ReturnType<typeof spawn>,
     signal: NodeJS.Signals
@@ -224,6 +245,7 @@ export class TerminalHandler {
     killProcessTree(proc, signal);
   }
 
+  /** Cancel a pending SIGKILL escalation timer for a terminal. */
   private clearForceKillTimer(terminal: ManagedTerminal): void {
     if (terminal.forceKillTimer !== null) {
       clearTimeout(terminal.forceKillTimer);

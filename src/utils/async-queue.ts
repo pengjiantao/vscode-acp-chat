@@ -10,6 +10,10 @@ export class AsyncSerialQueue {
   private idleResolvers: Array<() => void> = [];
   private disposed = false;
 
+  /**
+   * Enqueue an async task. Tasks run one-at-a-time in insertion order; a task's
+   * rejection is swallowed so it cannot break the chain. No-ops once disposed.
+   */
   enqueue(task: () => Promise<void>): void {
     if (this.disposed) return;
     this.pendingCount++;
@@ -30,11 +34,16 @@ export class AsyncSerialQueue {
       });
   }
 
+  /** Resolve all waitForIdle() waiters by running their stored resolvers. */
   private drainResolvers(): void {
     const resolvers = this.idleResolvers.splice(0);
     for (const r of resolvers) r();
   }
 
+  /**
+   * Resolve once all currently-queued work has drained. Returns immediately if
+   * already idle, or settles with the tail when disposed.
+   */
   waitForIdle(): Promise<void> {
     if (this.pendingCount === 0) return Promise.resolve();
     if (this.disposed) return this.tail.catch(() => undefined);
@@ -43,6 +52,7 @@ export class AsyncSerialQueue {
     });
   }
 
+  /** Mark the queue disposed, stop accepting tasks, and release any idle waiters. */
   dispose(): void {
     this.disposed = true;
     this.drainResolvers();
@@ -60,8 +70,13 @@ export class AsyncSerialProcessor<T> {
   private notifier = new AsyncSerialQueue();
   private disposed = false;
 
+  /** Create a processor that runs `handler` for each pushed item, one at a time, in order. */
   constructor(private handler: (item: T) => Promise<void>) {}
 
+  /**
+   * Buffer an item and schedule it for processing. Items are consumed in
+   * insertion order; no-ops once disposed.
+   */
   push(item: T): void {
     if (this.disposed) return;
     this.pending.push(item);
@@ -71,10 +86,12 @@ export class AsyncSerialProcessor<T> {
     });
   }
 
+  /** Resolve once every item pushed before this call has been processed. */
   waitForIdle(): Promise<void> {
     return this.notifier.waitForIdle();
   }
 
+  /** Stop accepting items, drop the buffer, and dispose the underlying queue. */
   dispose(): void {
     this.disposed = true;
     this.pending = [];
