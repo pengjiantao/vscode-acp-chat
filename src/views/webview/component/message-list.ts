@@ -184,7 +184,9 @@ export class MessageListComponent implements MessageHandler {
     }
 
     this.updateViewState();
-    this.scrollToBottom();
+    // Re-pin the newly active session to the bottom and re-enable auto-scroll,
+    // regardless of how the previous session was scrolled.
+    this.scrollToBottom(true);
   }
 
   removeSession(sessionId: string): void {
