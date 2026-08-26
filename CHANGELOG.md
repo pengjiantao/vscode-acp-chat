@@ -2,6 +2,31 @@
 
 All notable changes to this project will be documented in this file. See [standard-version](https://github.com/conventional-changelog/standard-version) for commit guidelines.
 
+## [2.2.0](https://github.com/pengjiantao/vscode-acp-chat/compare/v2.1.1...v2.2.0) (2026-08-26)
+
+### Features
+
+- add fork session support ([4c9dc75](https://github.com/pengjiantao/vscode-acp-chat/commit/4c9dc75b30cfbe5de32bd0e8a22dbd2d865aa619))
+- **diff-manager:** 按 session 隔离 diff 状态，防止多会话间交叉污染 ([34cd6ea](https://github.com/pengjiantao/vscode-acp-chat/commit/34cd6eaf48d2a1efeefc126871e4be81232c049b))
+- **fork:** 统一 fork 会话清除与回放体验 ([d7c3b8f](https://github.com/pengjiantao/vscode-acp-chat/commit/d7c3b8f288816ae7965bd240059bc3b53925afdc))
+- **session:** 使用 newSession 标志替代标题推断判断新会话 ([20fd6c1](https://github.com/pengjiantao/vscode-acp-chat/commit/20fd6c1ddbe2eded15d3a391aebb6bf989933f82))
+- **status-bar:** show connected agent count with hover details ([178c337](https://github.com/pengjiantao/vscode-acp-chat/commit/178c337f3fa90e0f717106a936ec3da2399329c2))
+
+### Bug Fixes
+
+- **delete-history:** properly handle session deletion for open/active/running sessions ([e51480a](https://github.com/pengjiantao/vscode-acp-chat/commit/e51480a4833fc739dc56a7e1bf51ed923bc00a93))
+- **mcp:** optimize mcp server name sanitization and length limits ([4c669a5](https://github.com/pengjiantao/vscode-acp-chat/commit/4c669a59f4d008c22c4f40714daa242b555e1bfb))
+- **session:** filter blank sessions from history and resolve lint errors ([7cc335b](https://github.com/pengjiantao/vscode-acp-chat/commit/7cc335bfbb69498adc58cf1512a51fcab4f955df))
+- **status-bar:** stop escaping agent id inside inline code span ([49322d8](https://github.com/pengjiantao/vscode-acp-chat/commit/49322d820ce1683e7e3df8037b0bd1e2c70a27e4))
+
+### Performance Improvements
+
+- **webview:** coalesce stream renders per frame and highlight code blocks once ([1a3d665](https://github.com/pengjiantao/vscode-acp-chat/commit/1a3d665c177888b0de6c0e05667637923eb38f12))
+
+### Code Refactoring
+
+- **fork:** copy frontend session data instead of loadSession replay ([1bd828e](https://github.com/pengjiantao/vscode-acp-chat/commit/1bd828e4ea84bae64325da9e65644b03f4fdc4d0))
+
 ### [2.1.1](https://github.com/pengjiantao/vscode-acp-chat/compare/v2.1.0...v2.1.1) (2026-08-19)
 
 ### Bug Fixes
