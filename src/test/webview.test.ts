@@ -23,7 +23,11 @@ import {
 import { computeLineDiff } from "../utils/diff";
 import { EventBus } from "../views/webview/event-bus";
 import { TooltipManager } from "../views/webview/widget/tooltip";
-import { marked } from "../views/webview/marked-config";
+import {
+  hasUnclosedFence,
+  highlightCodeBlocks,
+  marked,
+} from "../views/webview/marked-config";
 
 function createMockVsCodeApi(): VsCodeApi & {
   _getMessages: () => unknown[];
@@ -738,6 +742,73 @@ suite("Webview", () => {
       const dataHtml = marked.parse(dataMarkdown) as string;
       assert.ok(!dataHtml.includes("<a "));
       assert.ok(dataHtml.includes("click me"));
+    });
+
+    test("emits plain tagged code and highlights closed blocks once", () => {
+      const dom = new JSDOM("<!DOCTYPE html><body></body>", {
+        url: "https://localhost",
+      });
+      const doc = dom.window.document;
+      const host = doc.createElement("div");
+      doc.body.appendChild(host);
+
+      // Unique code text so the module-level highlight cache cannot be
+      // pre-warmed by another test.
+      const codeText = "const uniquelyNamedVar = 1;";
+      const render = (md: string) => {
+        host.innerHTML = marked.parse(md) as string;
+        highlightCodeBlocks(host, { skipLast: hasUnclosedFence(md) });
+        return host.querySelector("pre code") as HTMLElement;
+      };
+
+      // Closed fence with a language: highlighted on first render.
+      const first = render(`~~~js\n${codeText}\n~~~`);
+      assert.strictEqual(first.dataset.acpLang, "js");
+      assert.ok(
+        first.innerHTML.includes("hljs-"),
+        "closed block should be syntax highlighted"
+      );
+      const highlighted = first.innerHTML;
+
+      // Streaming growth re-parses the whole message; the closed block must
+      // replay the cached highlight instead of re-running hljs.
+      const second = render(`~~~js\n${codeText}\n~~~\n\nMore prose`);
+      assert.strictEqual(second.innerHTML, highlighted);
+    });
+
+    test("defers highlighting while the trailing fence is open", () => {
+      const dom = new JSDOM("<!DOCTYPE html><body></body>", {
+        url: "https://localhost",
+      });
+      const doc = dom.window.document;
+      const host = doc.createElement("div");
+      doc.body.appendChild(host);
+
+      const md = "~~~js\nconst openFenceProbe = 1;";
+      host.innerHTML = marked.parse(md) as string;
+      highlightCodeBlocks(host, { skipLast: true });
+
+      const codeEl = host.querySelector("pre code") as HTMLElement;
+      assert.ok(codeEl);
+      assert.strictEqual(
+        codeEl.dataset.acpLang,
+        "js",
+        "open block should still be tagged for later highlighting"
+      );
+      assert.strictEqual(
+        codeEl.querySelector(".hljs-keyword"),
+        null,
+        "open block should not be highlighted mid-stream"
+      );
+
+      // Closing the fence highlights it on the next render.
+      host.innerHTML = marked.parse(`${md}\n~~~`) as string;
+      highlightCodeBlocks(host, { skipLast: false });
+      const closed = host.querySelector("pre code") as HTMLElement;
+      assert.ok(
+        closed.innerHTML.includes("hljs-"),
+        "closed block should be highlighted once the fence closes"
+      );
     });
   });
 
@@ -1555,6 +1626,33 @@ suite("Webview", () => {
         assert.strictEqual(msgs[0].textContent.trim(), "Hello World");
       });
 
+      test("coalesces stream chunks into a single render per frame", () => {
+        const { frames, runAllFrames } = installAnimationFrameQueue();
+        controller.handleMessage({ type: "streamStart" });
+        controller.handleMessage({ type: "streamChunk", text: "a" });
+        controller.handleMessage({ type: "streamChunk", text: "b" });
+        controller.handleMessage({ type: "streamChunk", text: "c" });
+
+        assert.ok(frames.length >= 1, "a render frame should be scheduled");
+        const block = elements.messagesEl.querySelectorAll(
+          ".block-text"
+        )[0] as HTMLElement;
+        assert.ok(block, "block container is attached immediately");
+        assert.strictEqual(
+          block.dataset.rawContent,
+          undefined,
+          "content should not re-render for every chunk"
+        );
+
+        runAllFrames();
+
+        assert.strictEqual(
+          block.dataset.rawContent,
+          "abc",
+          "buffered chunks should render in one frame"
+        );
+      });
+
       test("merges text chunks from different sources into one block", () => {
         controller.handleMessage({ type: "streamStart" });
         controller.handleMessage({
@@ -1698,8 +1796,7 @@ suite("Webview", () => {
       });
 
       test("coalesces automatic bottom scrolling before settling over frames", () => {
-        const { frames, runNextFrame, runAllFrames } =
-          installAnimationFrameQueue();
+        const { runAllFrames } = installAnimationFrameQueue();
         Object.defineProperty(elements.messagesEl, "scrollHeight", {
           configurable: true,
           value: 600,
@@ -1709,15 +1806,13 @@ suite("Webview", () => {
         controller.handleMessage({ type: "streamChunk", text: "Hello " });
         controller.handleMessage({ type: "streamChunk", text: "World" });
 
-        assert.strictEqual(frames.length, 1);
         assert.notStrictEqual(elements.messagesEl.scrollTop, 600);
 
-        runNextFrame();
-
-        assert.strictEqual(elements.messagesEl.scrollTop, 600);
-
+        // Frames: one coalesced text-block render, one coalesced bottom
+        // scroll, then the paint invalidation settle.
         runAllFrames();
 
+        assert.strictEqual(elements.messagesEl.scrollTop, 600);
         assert.ok(elements.messagesEl.dataset.paintBump);
       });
 

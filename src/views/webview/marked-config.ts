@@ -1,41 +1,107 @@
 /**
- * Marked configuration with syntax highlighting via highlight.js.
+ * Marked configuration with deferred syntax highlighting via highlight.js.
  *
- * Provides a custom code-block renderer that highlights fenced code blocks
- * using highlight.js and wraps them in a container with a copy button.
+ * The code renderer emits escaped plain code tagged with `data-acp-lang`.
+ * Highlighting is applied afterwards by highlightCodeBlocks(), backed by a
+ * content-keyed cache: a closed code block keeps its text stable across
+ * repeated streaming re-parses, so each block is highlighted exactly once
+ * and later renders replay the cached HTML instead of re-running hljs.
  */
 
 import { marked } from "marked";
 import hljs from "highlight.js";
 import { escapeHtml } from "./html-utils";
 
+// Bounded to keep memory flat across long sessions: each entry is one
+// snippet's highlighted HTML (typically well under a few KB), and a chat
+// transcript rarely holds more than a couple hundred distinct code blocks.
+const HIGHLIGHT_CACHE_MAX = 200;
+const highlightCache = new Map<string, string>();
+
+function cacheHighlight(key: string, value: string): string {
+  if (highlightCache.size >= HIGHLIGHT_CACHE_MAX) {
+    // Map iterates in insertion order, so the first key is the
+    // least-recently-set entry.
+    const oldest = highlightCache.keys().next().value;
+    if (oldest !== undefined) highlightCache.delete(oldest);
+  }
+  highlightCache.set(key, value);
+  return value;
+}
+
+function highlightOnce(codeEl: HTMLElement): void {
+  const text = codeEl.textContent ?? "";
+  const lang = codeEl.dataset.acpLang || "";
+  const validLanguage = lang && hljs.getLanguage(lang) ? lang : undefined;
+  // \u0000 cannot occur in language ids, making it an unambiguous separator;
+  // a stray NUL inside code text would only cause a benign wrong highlight.
+  const key = `${validLanguage ?? ""}\u0000${text}`;
+  let value = highlightCache.get(key);
+  if (value === undefined) {
+    try {
+      value = validLanguage
+        ? hljs.highlight(text, { language: validLanguage }).value
+        : hljs.highlightAuto(text).value;
+    } catch (err) {
+      console.error("Highlight error:", err);
+      value = escapeHtml(text);
+    }
+    cacheHighlight(key, value);
+  } else {
+    // Re-insert on hit so eviction is LRU rather than FIFO.
+    highlightCache.delete(key);
+    highlightCache.set(key, value);
+  }
+  if (codeEl.innerHTML !== value) {
+    codeEl.innerHTML = value;
+  }
+}
+
 /**
- * Custom renderer override for fenced code blocks and links.
- * Attempts to highlight with the specified language; falls back to auto-detection.
- * On failure, returns the raw text to avoid breaking the render pipeline.
+ * Apply syntax highlighting to fenced code blocks under root. Blocks whose
+ * highlighted HTML is cached are left untouched, so a completed code block
+ * is highlighted exactly once even across full re-parses during streaming.
+ *
+ * When `skipLast` is true (the trailing fence is still open mid-stream), the
+ * last code block is not touched; it will be highlighted on the first render
+ * after its closing fence arrives.
+ */
+export function highlightCodeBlocks(
+  root: HTMLElement,
+  opts: { skipLast?: boolean } = {}
+): void {
+  const codeEls = root.querySelectorAll<HTMLElement>("pre code");
+  const count =
+    opts.skipLast && codeEls.length > 0 ? codeEls.length - 1 : codeEls.length;
+  for (let i = 0; i < count; i++) {
+    highlightOnce(codeEls[i]);
+  }
+}
+
+/**
+ * Heuristic: true when the markdown text ends inside an unterminated fenced
+ * code block (odd number of fence-openers scanning top to bottom).
+ *
+ * Deliberately not full CommonMark fence matching: it ignores fence length
+ * and info strings, so nested or length-mismatched fences can miscount.
+ * The failure mode is transient and benign — the last block is highlighted
+ * one frame early/late — and state self-corrects at finalize().
+ */
+export function hasUnclosedFence(text: string): boolean {
+  let open = false;
+  for (const line of text.split("\n")) {
+    if (/^\s{0,3}(```|~~~)/.test(line)) open = !open;
+  }
+  return open;
+}
+
+/**
+ * Custom renderer override for links. Code blocks are emitted plain here and
+ * highlighted by highlightCodeBlocks() after parsing.
  */
 const renderer = {
   code({ text, lang }: { text: string; lang?: string }) {
-    const validLanguage = lang && hljs.getLanguage(lang) ? lang : undefined;
-    let highlighted: string;
-
-    if (validLanguage) {
-      try {
-        highlighted = hljs.highlight(text, { language: validLanguage }).value;
-      } catch (err) {
-        console.error("Highlight error:", err);
-        highlighted = text;
-      }
-    } else {
-      try {
-        highlighted = hljs.highlightAuto(text).value;
-      } catch (err) {
-        console.error("Auto-highlight error:", err);
-        highlighted = text;
-      }
-    }
-
-    return `<div class="code-block-wrapper"><pre><code class="hljs ${validLanguage || ""}">${highlighted}</code></pre><button class="code-copy-btn" acp-title="Copy code"><span class="codicon codicon-copy"></span></button></div>`;
+    return `<div class="code-block-wrapper"><pre><code class="hljs" data-acp-lang="${escapeHtml(lang || "")}">${escapeHtml(text)}</code></pre><button class="code-copy-btn" acp-title="Copy code"><span class="codicon codicon-copy"></span></button></div>`;
   },
   link({
     href,

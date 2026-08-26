@@ -1,15 +1,21 @@
 import { BlockWidget } from "./block-widget";
 import { ScrollFadeController } from "../widget/scroll-fade";
 import type { WebviewContext } from "../context";
-import { marked } from "../marked-config";
+import {
+  hasUnclosedFence,
+  highlightCodeBlocks,
+  marked,
+} from "../marked-config";
 
 /**
  * Streaming thought block. Renders as a collapsible <details> element
- * showing the assistant's reasoning. Auto-collapses on finalize().
+ * showing the assistant's reasoning. Content renders at most once per
+ * animation frame; finalize() always renders synchronously and collapses.
  */
 export class ThoughtBlock extends BlockWidget {
   private rawContent = "";
   private scrollFade: ScrollFadeController;
+  private pendingRenderCancel: (() => void) | null = null;
 
   constructor(
     ctx: WebviewContext,
@@ -47,11 +53,38 @@ export class ThoughtBlock extends BlockWidget {
 
   appendContent(text: string): void {
     this.rawContent += text;
+    this.scheduleRender();
+  }
+
+  private scheduleRender(): void {
+    if (this.pendingRenderCancel) return;
+    const win = this.ctx.win;
+    if (typeof win.requestAnimationFrame === "function") {
+      const id = win.requestAnimationFrame(() => {
+        this.pendingRenderCancel = null;
+        this.render();
+      });
+      this.pendingRenderCancel = () => win.cancelAnimationFrame(id);
+    } else {
+      // Environments without rAF render synchronously to preserve semantics.
+      this.render();
+    }
+  }
+
+  private render(): void {
     this.contentEl.innerHTML = marked.parse(this.rawContent) as string;
+    highlightCodeBlocks(this.contentEl, {
+      skipLast: hasUnclosedFence(this.rawContent),
+    });
     this.scrollFade.scrollToBottom();
   }
 
   finalize(): void {
+    if (this.pendingRenderCancel) {
+      this.pendingRenderCancel();
+      this.pendingRenderCancel = null;
+    }
+    this.render();
     this.scrollFade.dispose();
     const details = this.element.querySelector("details");
     if (details) {
