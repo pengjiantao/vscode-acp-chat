@@ -2508,7 +2508,7 @@ export class ChatViewProvider
   }
 
   public async showNewChatQuickPick(): Promise<void> {
-    const agents = getAgentsWithStatus(true);
+    const agents = getAgentsWithStatus();
     const availableAgents = agents.filter((a) => a.available);
 
     if (availableAgents.length === 0) {

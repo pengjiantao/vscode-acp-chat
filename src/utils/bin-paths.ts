@@ -4,6 +4,46 @@ import * as fs from "fs";
 import * as vscode from "vscode";
 
 /**
+ * Checks if a path exists and is an executable file.
+ * On POSIX, verifies executable bits; on Windows, any file counts
+ * (PATHEXT resolution is handled by the caller).
+ */
+function isExecutableFile(p: string): boolean {
+  try {
+    const stat = fs.statSync(p);
+    if (!stat.isFile()) return false;
+    if (process.platform === "win32") return true;
+    return (stat.mode & 0o111) !== 0;
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * Pure filesystem lookup of a command name across PATH directories,
+ * equivalent to `which`/`where` but without spawning a subprocess
+ * (subprocess spawn via cmd.exe is extremely slow on Windows).
+ */
+function findOnPath(command: string): boolean {
+  const pathSep = process.platform === "win32" ? ";" : ":";
+  const dirs = (process.env.PATH || "").split(pathSep);
+  for (const dir of dirs) {
+    if (!dir) continue;
+    const base = path.join(dir, command);
+    if (isExecutableFile(base)) return true;
+    if (process.platform === "win32") {
+      const pathext = (process.env.PATHEXT || ".COM;.EXE;.BAT;.CMD")
+        .toLowerCase()
+        .split(";");
+      for (const ext of pathext) {
+        if (ext && isExecutableFile(base + ext)) return true;
+      }
+    }
+  }
+  return false;
+}
+
+/**
  * Returns an array of global bin directory paths where CLI tools may be installed.
  * Results are cached after first calculation.
  *
@@ -83,26 +123,14 @@ export function getGlobalBinPaths(): string[] {
 
 /**
  * Checks if a command is available on the system.
- * First checks PATH via `which`/`where`, then falls back to global bin directories.
+ * First checks PATH via a filesystem scan, then falls back to global bin directories.
  * Special handling for npx (can install on demand) and absolute paths.
  * @param command - The command name or absolute path to check.
  */
 export function isCommandAvailable(command: string): boolean {
   // npx can install packages on demand, assume available if node/npm is installed
   if (command === "npx") {
-    try {
-      execSync(process.platform === "win32" ? "where npx" : "which npx", {
-        stdio: "ignore",
-      });
-      return true;
-    } catch {
-      try {
-        execSync(process.platform === "win32" ? "where npm" : "which npm", {
-          stdio: "ignore",
-        });
-        return true;
-      } catch {}
-    }
+    return findOnPath("npx") || findOnPath("npm");
   }
 
   // Absolute paths - just check if file exists
@@ -147,12 +175,10 @@ export function isCommandAvailable(command: string): boolean {
     }
   } catch {}
 
-  // Check standard PATH using which/where
-  try {
-    const whichCmd = process.platform === "win32" ? "where" : "which";
-    execSync(`${whichCmd} ${command}`, { stdio: "ignore" });
+  // Check standard PATH using a filesystem scan (no subprocess)
+  if (findOnPath(command)) {
     return true;
-  } catch {}
+  }
 
   // Check in known global bin directories
   const binPaths = getGlobalBinPaths();
