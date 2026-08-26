@@ -30,6 +30,7 @@ export class AgentPool {
   private readonly clientFactory: (config: AgentConfig) => ACPClient;
   private readonly debugLogger: (message: string) => void;
   private isDisposed = false;
+  private readonly pendingConnects = new Map<string, Promise<ACPClient>>();
 
   /** Callbacks registered by the chat provider to wire onto newly created clients */
   private clientInitCallbacks: Array<
@@ -102,16 +103,31 @@ export class AgentPool {
 
   /**
    * Retrieve or create and connect an ACPClient for the specified agent.
+   * Deduplicates concurrent connects for the same agentId so that two
+   * simultaneous createNewSession calls during agent startup share the
+   * same underlying process and do not dispose each other (see issue:
+   * "ACP connection closed" when opening two codex sessions concurrently).
    */
   async getClient(agentId: string, cwd: string): Promise<ACPClient> {
     if (this.isDisposed) {
       throw new Error("AgentPool is disposed");
     }
 
-    let entry = this.entries.get(agentId);
+    const pending = this.pendingConnects.get(agentId);
+    if (pending) {
+      const pendingEntry = this.entries.get(agentId);
+      if (pendingEntry?.idleTimer) {
+        clearTimeout(pendingEntry.idleTimer);
+        pendingEntry.idleTimer = null;
+        this.debugLogger(
+          `[AgentPool] Cancelled idle teardown for agent "${agentId}" (pending connect)`
+        );
+      }
+      return pending;
+    }
 
+    let entry = this.entries.get(agentId);
     if (entry) {
-      // If an idle timer is pending for this agent, cancel it since it is being used
       if (entry.idleTimer) {
         clearTimeout(entry.idleTimer);
         entry.idleTimer = null;
@@ -119,28 +135,64 @@ export class AgentPool {
           `[AgentPool] Cancelled idle teardown for agent "${agentId}"`
         );
       }
-
       if (entry.client.isConnected()) {
         return entry.client;
       }
+    }
 
-      // If disconnected/error, attempt reconnection
-      try {
-        await entry.client.connect(cwd);
-        this.notifyChange();
+    const connectPromise = this.executeGetClient(agentId, cwd);
+
+    this.pendingConnects.set(agentId, connectPromise);
+    try {
+      return await connectPromise;
+    } finally {
+      this.pendingConnects.delete(agentId);
+    }
+  }
+
+  private async executeGetClient(
+    agentId: string,
+    cwd: string
+  ): Promise<ACPClient> {
+    let entry = this.entries.get(agentId);
+    if (entry) {
+      if (entry.client.isConnected()) {
         return entry.client;
-      } catch (err) {
-        this.debugLogger(
-          `[AgentPool] Reconnect failed for agent "${agentId}": ${err}`
-        );
-        // Dispose failed client and recreate
-        entry.client.dispose();
-        this.entries.delete(agentId);
-        this.notifyChange();
+      }
+      const reconnected = await this.tryReconnect(entry, cwd);
+      if (reconnected) {
+        return reconnected;
       }
     }
 
-    // Agent config lookup
+    return this.createAndConnectNewClient(agentId, cwd);
+  }
+
+  private async tryReconnect(
+    entry: AgentEntry,
+    cwd: string
+  ): Promise<ACPClient | null> {
+    try {
+      await entry.client.connect(cwd);
+      this.notifyChange();
+      return entry.client;
+    } catch (err) {
+      this.debugLogger(
+        `[AgentPool] Reconnect failed for agent "${entry.config.id}": ${err}`
+      );
+      try {
+        entry.client.dispose();
+      } catch {}
+      this.entries.delete(entry.config.id);
+      this.notifyChange();
+      return null;
+    }
+  }
+
+  private async createAndConnectNewClient(
+    agentId: string,
+    cwd: string
+  ): Promise<ACPClient> {
     const config = getAgent(agentId) ?? {
       id: agentId,
       name: agentId,
@@ -149,15 +201,14 @@ export class AgentPool {
     };
 
     const client = this.clientFactory(config);
-    entry = {
+    const newEntry: AgentEntry = {
       client,
       activeSessions: new Set<string>(),
       idleTimer: null,
       config,
     };
-    this.entries.set(agentId, entry);
+    this.entries.set(agentId, newEntry);
 
-    // Notify listeners to wire handlers before connecting
     for (const callback of this.clientInitCallbacks) {
       try {
         callback(client, agentId);
@@ -172,6 +223,12 @@ export class AgentPool {
     try {
       await client.connect(cwd);
       return client;
+    } catch (err) {
+      try {
+        client.dispose();
+      } catch {}
+      this.entries.delete(agentId);
+      throw err;
     } finally {
       this.notifyChange();
     }
@@ -360,6 +417,7 @@ export class AgentPool {
       entry.client.dispose();
     }
     this.entries.clear();
+    this.pendingConnects.clear();
     this.clientInitCallbacks = [];
     this.changeCallbacks = [];
   }

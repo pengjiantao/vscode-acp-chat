@@ -400,6 +400,7 @@ export class ACPClient {
   private debugLoggingEnabled = true;
   private debugConfigListener: vscode.Disposable | null = null;
   private mcpServerConfigs: McpServerConfig[] = [];
+  private pendingConnectPromise: Promise<InitializeResponse> | null = null;
 
   /**
    * Construct a client. Accepts either a bare AgentConfig (legacy) or
@@ -640,9 +641,16 @@ export class ACPClient {
    * Spawn the agent process, establish the NDJSON ACP stream, register all
    * client-side request/notification handlers, and run `initialize`.
    * Throws if already connected or the agent is unavailable.
+   * Concurrent calls while connecting share the same pending promise.
    */
   async connect(cwd?: string): Promise<InitializeResponse> {
-    if (this.state === "connected" || this.state === "connecting") {
+    if (this.state === "connected") {
+      throw new Error("Already connected or connecting");
+    }
+    if (this.state === "connecting") {
+      if (this.pendingConnectPromise) {
+        return this.pendingConnectPromise;
+      }
       throw new Error("Already connected or connecting");
     }
 
@@ -657,6 +665,17 @@ export class ACPClient {
 
     this.setState("connecting");
 
+    const connectPromise = this.doConnect(cwd);
+
+    this.pendingConnectPromise = connectPromise;
+    try {
+      return await connectPromise;
+    } finally {
+      this.pendingConnectPromise = null;
+    }
+  }
+
+  private async doConnect(cwd?: string): Promise<InitializeResponse> {
     try {
       // Build the PATH including global bin directories
       const globalBinPaths = getGlobalBinPaths();
@@ -1505,6 +1524,7 @@ export class ACPClient {
   }
 
   dispose(): void {
+    this.pendingConnectPromise = null;
     this.debugConfigListener?.dispose();
     this.debugConfigListener = null;
     if (this.process) {

@@ -235,4 +235,127 @@ suite("AgentPool Test Suite", () => {
     const updated = pool.getAgentSummaries().find((s) => s.id === "agent-1");
     assert.strictEqual(updated?.activeSessions, 2);
   });
+  test("deduplicates concurrent getClient calls for same agentId (regression for ACP connection closed)", async () => {
+    let factoryCalls = 0;
+    const connectCalls: string[] = [];
+    class DelayedClient extends MockTestClient {
+      override async connect(_cwd: string) {
+        connectCalls.push("connect");
+        await new Promise((r) => setTimeout(r, 50));
+        if (this.disposed) {
+          throw new Error("ACP connection closed");
+        }
+        this.connected = true;
+      }
+      override dispose() {
+        super.dispose();
+        connectCalls.push("dispose");
+      }
+    }
+    const delayedPool = new AgentPool({
+      idleTimeoutMs: 50,
+      clientFactory: () => {
+        factoryCalls++;
+        const client = new DelayedClient();
+        return client as unknown as ACPClient;
+      },
+    });
+
+    const p1 = delayedPool.getClient("codex", "/cwd");
+    await new Promise((r) => setTimeout(r, 5));
+    const p2 = delayedPool.getClient("codex", "/cwd");
+
+    const [c1, c2] = await Promise.all([p1, p2]);
+
+    assert.strictEqual(
+      c1,
+      c2,
+      "concurrent getClient should return same instance"
+    );
+    assert.strictEqual((c1 as unknown as DelayedClient).disposed, false);
+    assert.strictEqual((c1 as unknown as MockTestClient).connected, true);
+    assert.strictEqual(factoryCalls, 1, "factory should be called once");
+    assert.ok(
+      connectCalls.filter((x) => x === "connect").length === 1,
+      "should deduplicate connect"
+    );
+    assert.ok(
+      !connectCalls.includes("dispose"),
+      "should not dispose during concurrent connect"
+    );
+
+    delayedPool.dispose();
+  });
+
+  test("failed connect does not leave disposed client in pool and retries correctly", async () => {
+    let attempt = 0;
+    class FailingClient extends MockTestClient {
+      override async connect(_cwd: string) {
+        attempt++;
+        if (attempt === 1) {
+          this.connected = false;
+          throw new Error("Simulated connect failure");
+        }
+        this.connected = true;
+      }
+    }
+    const failingPool = new AgentPool({
+      idleTimeoutMs: 50,
+      clientFactory: () => new FailingClient() as unknown as ACPClient,
+    });
+
+    await assert.rejects(
+      () => failingPool.getClient("agent-1", "/cwd"),
+      /Simulated connect failure/
+    );
+    assert.strictEqual(
+      failingPool.getActiveAgentCount(),
+      0,
+      "failed client should be removed from pool"
+    );
+
+    const client = await failingPool.getClient("agent-1", "/cwd");
+    assert.ok(client.isConnected());
+    assert.strictEqual(attempt, 2);
+
+    failingPool.dispose();
+  });
+
+  test("concurrent getClient after a failed connect retries with new client", async () => {
+    let factoryCalls = 0;
+    let shouldFail = true;
+    class FlakyClient extends MockTestClient {
+      override async connect(_cwd: string) {
+        await new Promise((r) => setTimeout(r, 20));
+        if (shouldFail) {
+          shouldFail = false;
+          throw new Error("Flaky failure");
+        }
+        this.connected = true;
+      }
+    }
+    const flakyPool = new AgentPool({
+      idleTimeoutMs: 50,
+      clientFactory: () => {
+        factoryCalls++;
+        return new FlakyClient() as unknown as ACPClient;
+      },
+    });
+
+    const p1 = flakyPool.getClient("agent-1", "/cwd");
+    await new Promise((r) => setTimeout(r, 5));
+    const p2 = flakyPool.getClient("agent-1", "/cwd");
+    await assert.rejects(() => Promise.all([p1, p2]), /Flaky failure/);
+    assert.strictEqual(flakyPool.getActiveAgentCount(), 0);
+
+    const c3 = await flakyPool.getClient("agent-1", "/cwd");
+    assert.ok(c3.isConnected());
+    assert.strictEqual(
+      factoryCalls,
+      2,
+      "should create new client after failure"
+    );
+
+    flakyPool.dispose();
+  });
 });
