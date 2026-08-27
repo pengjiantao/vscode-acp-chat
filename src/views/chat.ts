@@ -1627,23 +1627,9 @@ export class ChatViewProvider
   // -------------------------------------------------------------------
 
   public async handleSessionUpdate(
-    agentIdOrNotification: string | SessionNotification,
-    maybeNotification?: SessionNotification
+    agentId: string,
+    notification: SessionNotification
   ): Promise<void> {
-    let agentId: string;
-    let notification: SessionNotification;
-
-    if (typeof agentIdOrNotification === "string") {
-      agentId = agentIdOrNotification;
-      notification = maybeNotification!;
-    } else {
-      notification = agentIdOrNotification;
-      agentId =
-        (notification.sessionId
-          ? this.openSessions.get(notification.sessionId)?.agentId
-          : undefined) || this.activeAgentId;
-    }
-
     const client = this.getClient(agentId);
     const sessionId = notification.sessionId || this.activeSessionId || "";
     const update = notification.update;

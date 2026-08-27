@@ -812,14 +812,14 @@ suite("ChatViewProvider", () => {
       const messages: any[] = [];
       (provider as any).postMessage = (msg: any) => messages.push(msg);
 
-      await (provider as any).handleSessionUpdate({
+      await (provider as any).handleSessionUpdate("test-agent", {
         sessionId: "test",
         update: {
           sessionUpdate: "agent_message_chunk",
           content: { type: "text", text: "Hello" },
         },
       });
-      await (provider as any).handleSessionUpdate({
+      await (provider as any).handleSessionUpdate("test-agent", {
         sessionId: "test",
         update: {
           sessionUpdate: "agent_thought_chunk",
@@ -843,7 +843,7 @@ suite("ChatViewProvider", () => {
       const messages: any[] = [];
       (provider as any).postMessage = (msg: any) => messages.push(msg);
 
-      await (provider as any).handleSessionUpdate({
+      await (provider as any).handleSessionUpdate("test-agent", {
         sessionId: "test",
         update: {
           sessionUpdate: "agent_message_chunk",
@@ -851,7 +851,7 @@ suite("ChatViewProvider", () => {
           content: { type: "text", text: "Hello" },
         },
       });
-      await (provider as any).handleSessionUpdate({
+      await (provider as any).handleSessionUpdate("test-agent", {
         sessionId: "test",
         update: {
           sessionUpdate: "agent_thought_chunk",
@@ -876,7 +876,7 @@ suite("ChatViewProvider", () => {
       const messages: any[] = [];
       (provider as any).postMessage = (msg: any) => messages.push(msg);
 
-      await (provider as any).handleSessionUpdate({
+      await (provider as any).handleSessionUpdate("test-agent", {
         sessionId: "test",
         update: {
           sessionUpdate: "agent_message_chunk",
@@ -907,7 +907,7 @@ suite("ChatViewProvider", () => {
         { content: "Step 1", priority: "high", status: "pending" },
       ];
 
-      await (provider as any).handleSessionUpdate({
+      await (provider as any).handleSessionUpdate("test-agent", {
         sessionId: "test",
         update: {
           sessionUpdate: "plan_update",
@@ -928,14 +928,14 @@ suite("ChatViewProvider", () => {
         { content: "New", priority: "medium", status: "in_progress" },
       ];
 
-      await (provider as any).handleSessionUpdate({
+      await (provider as any).handleSessionUpdate("test-agent", {
         sessionId: "test",
         update: {
           sessionUpdate: "plan_update",
           plan: { type: "items", planId: "p1", entries: first },
         },
       });
-      await (provider as any).handleSessionUpdate({
+      await (provider as any).handleSessionUpdate("test-agent", {
         sessionId: "test",
         update: {
           sessionUpdate: "plan_update",
@@ -967,7 +967,7 @@ suite("ChatViewProvider", () => {
       }
 
       try {
-        await (provider as any).handleSessionUpdate({
+        await (provider as any).handleSessionUpdate("test-agent", {
           sessionId: "test",
           update: {
             sessionUpdate: "plan_update",
@@ -1008,7 +1008,7 @@ suite("ChatViewProvider", () => {
       }
 
       try {
-        await (provider as any).handleSessionUpdate({
+        await (provider as any).handleSessionUpdate("test-agent", {
           sessionId: "test",
           update: {
             sessionUpdate: "plan_update",
@@ -1037,7 +1037,7 @@ suite("ChatViewProvider", () => {
         { content: "Step 1", priority: "high", status: "pending" },
       ];
 
-      await (provider as any).handleSessionUpdate({
+      await (provider as any).handleSessionUpdate("test-agent", {
         sessionId: "test",
         update: {
           sessionUpdate: "plan_update",
@@ -1045,7 +1045,7 @@ suite("ChatViewProvider", () => {
         },
       });
       messages.length = 0;
-      await (provider as any).handleSessionUpdate({
+      await (provider as any).handleSessionUpdate("test-agent", {
         sessionId: "test",
         update: { sessionUpdate: "plan_removed", planId: "p1" },
       });
@@ -1062,14 +1062,14 @@ suite("ChatViewProvider", () => {
         { content: "Second", priority: "medium", status: "in_progress" },
       ];
 
-      await (provider as any).handleSessionUpdate({
+      await (provider as any).handleSessionUpdate("test-agent", {
         sessionId: "test",
         update: {
           sessionUpdate: "plan_update",
           plan: { type: "items", planId: "p1", entries: first },
         },
       });
-      await (provider as any).handleSessionUpdate({
+      await (provider as any).handleSessionUpdate("test-agent", {
         sessionId: "test",
         update: {
           sessionUpdate: "plan_update",
@@ -1077,7 +1077,7 @@ suite("ChatViewProvider", () => {
         },
       });
       messages.length = 0;
-      await (provider as any).handleSessionUpdate({
+      await (provider as any).handleSessionUpdate("test-agent", {
         sessionId: "test",
         update: { sessionUpdate: "plan_removed", planId: "p2" },
       });
@@ -1098,7 +1098,7 @@ suite("ChatViewProvider", () => {
         { content: "Step 1", priority: "high", status: "pending" },
       ];
 
-      await (provider as any).handleSessionUpdate({
+      await (provider as any).handleSessionUpdate("test-agent", {
         sessionId: "test",
         update: {
           sessionUpdate: "plan_update",
@@ -1106,7 +1106,7 @@ suite("ChatViewProvider", () => {
         },
       });
       messages.length = 0;
-      await (provider as any).handleSessionUpdate({
+      await (provider as any).handleSessionUpdate("test-agent", {
         sessionId: "test",
         update: { sessionUpdate: "plan_removed", planId: "p-unknown" },
       });
@@ -1129,7 +1129,7 @@ suite("ChatViewProvider", () => {
       const messages: any[] = [];
       (provider as any).postMessage = (msg: any) => messages.push(msg);
 
-      await (provider as any).handleSessionUpdate({
+      await (provider as any).handleSessionUpdate("test-agent", {
         sessionId: "test",
         update: {
           sessionUpdate: "tool_call",
@@ -1178,7 +1178,7 @@ suite("ChatViewProvider", () => {
       const messages: any[] = [];
       (provider as any).postMessage = (msg: any) => messages.push(msg);
 
-      await (provider as any).handleSessionUpdate({
+      await (provider as any).handleSessionUpdate("test-agent", {
         sessionId: "test",
         update: {
           sessionUpdate: "tool_call",
@@ -1211,7 +1211,7 @@ suite("ChatViewProvider", () => {
       const messages: any[] = [];
       (provider as any).postMessage = (msg: any) => messages.push(msg);
 
-      await (provider as any).handleSessionUpdate({
+      await (provider as any).handleSessionUpdate("test-agent", {
         sessionId: "test",
         update: {
           sessionUpdate: "tool_call_update",
@@ -1248,7 +1248,7 @@ suite("ChatViewProvider", () => {
       const messages: any[] = [];
       (provider as any).postMessage = (msg: any) => messages.push(msg);
 
-      await (provider as any).handleSessionUpdate({
+      await (provider as any).handleSessionUpdate("test-agent", {
         sessionId: "test",
         update: {
           sessionUpdate: "tool_call_update",
@@ -1278,7 +1278,7 @@ suite("ChatViewProvider", () => {
       const messages: any[] = [];
       (provider as any).postMessage = (msg: any) => messages.push(msg);
 
-      await (provider as any).handleSessionUpdate({
+      await (provider as any).handleSessionUpdate("test-agent", {
         sessionId: "test",
         update: {
           sessionUpdate: "tool_call_update",
@@ -1312,7 +1312,7 @@ suite("ChatViewProvider", () => {
       const messages: any[] = [];
       (provider as any).postMessage = (msg: any) => messages.push(msg);
 
-      await (provider as any).handleSessionUpdate({
+      await (provider as any).handleSessionUpdate("test-agent", {
         sessionId: "test",
         update: {
           sessionUpdate: "tool_call",
@@ -1332,7 +1332,7 @@ suite("ChatViewProvider", () => {
           },
         },
       });
-      await (provider as any).handleSessionUpdate({
+      await (provider as any).handleSessionUpdate("test-agent", {
         sessionId: "test",
         update: {
           sessionUpdate: "tool_call_update",
@@ -1360,7 +1360,7 @@ suite("ChatViewProvider", () => {
       const messages: any[] = [];
       (provider as any).postMessage = (msg: any) => messages.push(msg);
 
-      await (provider as any).handleSessionUpdate({
+      await (provider as any).handleSessionUpdate("test-agent", {
         sessionId: "test",
         update: {
           sessionUpdate: "tool_call_update",
@@ -1409,7 +1409,7 @@ suite("ChatViewProvider", () => {
         },
       ];
 
-      await (provider as any).handleSessionUpdate({
+      await (provider as any).handleSessionUpdate("test-agent", {
         sessionId: "test",
         update: {
           sessionUpdate: "tool_call",
@@ -1420,7 +1420,7 @@ suite("ChatViewProvider", () => {
           content: diffContent,
         },
       });
-      await (provider as any).handleSessionUpdate({
+      await (provider as any).handleSessionUpdate("test-agent", {
         sessionId: "test",
         update: {
           sessionUpdate: "tool_call_update",
@@ -1460,7 +1460,7 @@ suite("ChatViewProvider", () => {
         },
       ];
 
-      await (provider as any).handleSessionUpdate({
+      await (provider as any).handleSessionUpdate("test-agent", {
         sessionId: "test",
         update: {
           sessionUpdate: "tool_call",
@@ -1500,7 +1500,7 @@ suite("ChatViewProvider", () => {
       const messages: any[] = [];
       (provider as any).postMessage = (msg: any) => messages.push(msg);
 
-      await (provider as any).handleSessionUpdate({
+      await (provider as any).handleSessionUpdate("test-agent", {
         sessionId: "session-a",
         update: {
           sessionUpdate: "tool_call",
@@ -1513,7 +1513,7 @@ suite("ChatViewProvider", () => {
 
       (provider as any).activeSessionId = "session-b";
 
-      await (provider as any).handleSessionUpdate({
+      await (provider as any).handleSessionUpdate("test-agent", {
         update: {
           sessionUpdate: "tool_call_update",
           toolCallId: "late-complete-tool",
@@ -1545,7 +1545,7 @@ suite("ChatViewProvider", () => {
       const messages: any[] = [];
       (provider as any).postMessage = (msg: any) => messages.push(msg);
 
-      await (provider as any).handleSessionUpdate({
+      await (provider as any).handleSessionUpdate("test-agent", {
         sessionId: "session-a",
         update: {
           sessionUpdate: "tool_call",
@@ -1598,7 +1598,7 @@ suite("ChatViewProvider", () => {
       (acpClient as any).getSessionMetadata = (_sessionId: string) =>
         sessionMeta;
 
-      await (provider as any).handleSessionUpdate({
+      await (provider as any).handleSessionUpdate("test-agent", {
         sessionId: "test",
         update: {
           sessionUpdate: "usage_update",
@@ -1632,11 +1632,11 @@ suite("ChatViewProvider", () => {
         setCalled = true;
       };
 
-      await (provider as any).handleSessionUpdate({
+      await (provider as any).handleSessionUpdate("test-agent", {
         sessionId: "test",
         update: { sessionUpdate: "usage_update", used: 0, size: 0 },
       });
-      await (provider as any).handleSessionUpdate({
+      await (provider as any).handleSessionUpdate("test-agent", {
         sessionId: "test",
         update: { sessionUpdate: "usage_update", used: 100 },
       });

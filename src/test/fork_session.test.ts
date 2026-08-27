@@ -465,7 +465,7 @@ suite("Fork Session Frontend Copy", () => {
 
     // plan_removed targeting the inherited slot hides the plan panel.
     mockView.webview.messages.length = 0;
-    await (provider as any).handleSessionUpdate({
+    await (provider as any).handleSessionUpdate("test-agent", {
       sessionId: "forked-session-1",
       update: { sessionUpdate: "plan_removed", planId: "p1" },
     });
