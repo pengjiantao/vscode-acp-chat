@@ -26,6 +26,7 @@ import {
   type ReleaseTerminalRequest,
   type ReleaseTerminalResponse,
   type InitializeResponse,
+  type NewSessionRequest,
   type NewSessionResponse,
   type PromptResponse,
   type SessionConfigOption,
@@ -947,11 +948,16 @@ export class ACPClient {
    * as `session/notification` messages. The client's session update
    * listeners will receive these notifications just like a live conversation.
    *
+   * `additionalDirectories` expands the session's workspace scope and is
+   * only sent when the agent advertises
+   * `sessionCapabilities.additionalDirectories`.
+   *
    * @throws If not connected or agent doesn't support `loadSession`.
    */
   async loadSession(params: {
     sessionId: string;
     cwd: string;
+    additionalDirectories?: string[];
   }): Promise<LoadSessionResponse> {
     if (!this.agentCtx) {
       throw new Error("Not connected");
@@ -963,14 +969,17 @@ export class ACPClient {
       );
     }
 
-    const request: LoadSessionRequest = {
-      sessionId: params.sessionId,
-      cwd: params.cwd,
-      mcpServers: this.filterAndConvertMcpServers(
-        this.mcpServerConfigs,
-        this.agentCapabilities?.mcpCapabilities
-      ),
-    };
+    const request = this.withAdditionalDirectories<LoadSessionRequest>(
+      {
+        sessionId: params.sessionId,
+        cwd: params.cwd,
+        mcpServers: this.filterAndConvertMcpServers(
+          this.mcpServerConfigs,
+          this.agentCapabilities?.mcpCapabilities
+        ),
+      },
+      params.additionalDirectories
+    );
 
     const response = await this.agentCtx.request(
       acp.methods.agent.session.load,
@@ -1102,11 +1111,16 @@ export class ACPClient {
    * Creates a new independent session with the same conversation context as the
    * original. Only available if the agent advertises `sessionCapabilities.fork`.
    *
+   * `additionalDirectories` expands the forked session's workspace scope and
+   * is only sent when the agent advertises
+   * `sessionCapabilities.additionalDirectories`.
+   *
    * @throws If not connected or agent doesn't support `session/fork`.
    */
   async forkSession(params: {
     sessionId: string;
     cwd: string;
+    additionalDirectories?: string[];
   }): Promise<ForkSessionResponse> {
     if (!this.agentCtx) {
       throw new Error("Not connected");
@@ -1118,14 +1132,17 @@ export class ACPClient {
       );
     }
 
-    const request: ForkSessionRequest = {
-      sessionId: params.sessionId,
-      cwd: params.cwd,
-      mcpServers: this.filterAndConvertMcpServers(
-        this.mcpServerConfigs,
-        this.agentCapabilities?.mcpCapabilities
-      ),
-    };
+    const request = this.withAdditionalDirectories<ForkSessionRequest>(
+      {
+        sessionId: params.sessionId,
+        cwd: params.cwd,
+        mcpServers: this.filterAndConvertMcpServers(
+          this.mcpServerConfigs,
+          this.agentCapabilities?.mcpCapabilities
+        ),
+      },
+      params.additionalDirectories
+    );
 
     const response = (await this.agentCtx.request(
       acp.methods.agent.session.fork,
@@ -1233,21 +1250,33 @@ export class ACPClient {
   /**
    * Create a new ACP session in the given working directory, passing the
    * filtered MCP servers, and cache its model/mode metadata.
+   *
+   * `additionalDirectories` expands the session's workspace scope without
+   * changing `cwd`. It is only sent when the agent advertises
+   * `sessionCapabilities.additionalDirectories`.
    */
-  async newSession(workingDirectory: string): Promise<NewSessionResponse> {
+  async newSession(
+    workingDirectory: string,
+    additionalDirectories?: string[]
+  ): Promise<NewSessionResponse> {
     if (!this.agentCtx) {
       throw new Error("Not connected");
     }
 
-    const response = await this.agentCtx.request(
-      acp.methods.agent.session.new,
+    const request = this.withAdditionalDirectories<NewSessionRequest>(
       {
         cwd: workingDirectory,
         mcpServers: this.filterAndConvertMcpServers(
           this.mcpServerConfigs,
           this.agentCapabilities?.mcpCapabilities
         ),
-      }
+      },
+      additionalDirectories
+    );
+
+    const response = await this.agentCtx.request(
+      acp.methods.agent.session.new,
+      request
     );
 
     // Prefer configOptions (new ACP format), fall back to models/modes (old format)
@@ -1274,6 +1303,21 @@ export class ACPClient {
     this.pendingCommands = null;
 
     return response;
+  }
+
+  /**
+   * Attach `additionalDirectories` to a session request when the agent
+   * advertises support; otherwise leave the request unchanged.
+   */
+  private withAdditionalDirectories<
+    T extends { additionalDirectories?: string[] },
+  >(request: T, additionalDirectories?: string[]): T {
+    if (!additionalDirectories?.length) return request;
+    if (!this.agentCapabilities?.sessionCapabilities?.additionalDirectories) {
+      return request;
+    }
+    request.additionalDirectories = additionalDirectories;
+    return request;
   }
 
   /** Resolve a session id, defaulting to the sole active session or throwing on ambiguity. */

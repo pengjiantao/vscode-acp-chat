@@ -1,7 +1,7 @@
 import * as vscode from "vscode";
 import * as path from "path";
 import { searchWorkspaceFiles } from "../utils/file-search";
-import { getWorkspaceRoot } from "../utils/workspace";
+import { getAdditionalDirectories, getWorkspaceRoot } from "../utils/workspace";
 import { ACPClient, type ContextUsageUpdate } from "../acp/client";
 import { AgentPool } from "../acp/agent-pool";
 import {
@@ -792,7 +792,7 @@ export class ChatViewProvider
         }
 
         const response = await withTimeout(
-          client.newSession(cwd),
+          client.newSession(cwd, getAdditionalDirectories()),
           60000,
           `Agent "${agentId}" newSession RPC timed out after 60s`
         );
@@ -959,6 +959,7 @@ export class ChatViewProvider
           forkClient.forkSession({
             sessionId: originalSessionId,
             cwd,
+            additionalDirectories: getAdditionalDirectories(),
           }),
           60000,
           `Agent "${agentId}" forkSession RPC timed out after 60s`
@@ -1475,7 +1476,11 @@ export class ChatViewProvider
 
     try {
       await withTimeout(
-        client.loadSession({ sessionId, cwd }),
+        client.loadSession({
+          sessionId,
+          cwd,
+          additionalDirectories: getAdditionalDirectories(),
+        }),
         60000,
         `Agent "${agentId}" loadSession RPC timed out after 60s`
       );

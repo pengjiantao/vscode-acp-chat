@@ -15,6 +15,8 @@ export interface MockACPServerOptions {
   enableListSessions?: boolean;
   enableDeleteSession?: boolean;
   enableCloseSession?: boolean;
+  enableForkSession?: boolean;
+  enableAdditionalDirectories?: boolean;
   useConfigOptions?: boolean;
   emitUsageUpdate?: UsageUpdatePayload | null;
 }
@@ -34,6 +36,8 @@ export class MockACPServer {
   private enableListSessions: boolean;
   private enableDeleteSession: boolean;
   private enableCloseSession: boolean;
+  private enableForkSession: boolean;
+  private enableAdditionalDirectories: boolean;
   private useConfigOptions: boolean;
   private emitUsageUpdate: UsageUpdatePayload | null;
 
@@ -55,6 +59,9 @@ export class MockACPServer {
     this.enableListSessions = options.enableListSessions ?? true;
     this.enableDeleteSession = options.enableDeleteSession ?? false;
     this.enableCloseSession = options.enableCloseSession ?? false;
+    this.enableForkSession = options.enableForkSession ?? false;
+    this.enableAdditionalDirectories =
+      options.enableAdditionalDirectories ?? false;
     this.useConfigOptions = options.useConfigOptions ?? false;
     this.emitUsageUpdate = options.emitUsageUpdate ?? null;
 
@@ -111,6 +118,10 @@ export class MockACPServer {
               ...(this.enableListSessions ? { list: {} } : {}),
               ...(this.enableDeleteSession ? { delete: {} } : {}),
               ...(this.enableCloseSession ? { close: {} } : {}),
+              ...(this.enableForkSession ? { fork: {} } : {}),
+              ...(this.enableAdditionalDirectories
+                ? { additionalDirectories: {} }
+                : {}),
             },
           },
         });
@@ -142,6 +153,9 @@ export class MockACPServer {
         break;
       case "session/close":
         this.handleCloseSession(request.id, request.params);
+        break;
+      case "session/fork":
+        this.handleForkSession(request.id, request.params);
         break;
       default:
         this.sendError(request.id, -32601, `Unknown method: ${request.method}`);
@@ -561,6 +575,38 @@ export class MockACPServer {
 
     this.sessions.delete(sessionId);
     this.sendResponse(id, {});
+  }
+
+  private handleForkSession(
+    id: number,
+    params?: Record<string, unknown>
+  ): void {
+    const sourceSessionId = params?.sessionId as string | undefined;
+    const source = sourceSessionId ? this.sessions.get(sourceSessionId) : null;
+
+    if (!source) {
+      this.sendError(id, -32000, "Session not found");
+      return;
+    }
+
+    const sessionId = `mock-session-${++this.sessionCounter}`;
+    this.sessions.set(sessionId, {
+      id: sessionId,
+      cwd: source.cwd,
+      pendingPrompt: null,
+      messageHistory: [...source.messageHistory],
+    });
+
+    this.sendResponse(id, {
+      sessionId,
+      modes: {
+        availableModes: [
+          { id: "code", name: "Code" },
+          { id: "architect", name: "Architect" },
+        ],
+        currentModeId: "code",
+      },
+    } satisfies acp.ForkSessionResponse);
   }
 
   private handleSetConfigOption(

@@ -464,6 +464,244 @@ suite("ACPClient with Mock Server", () => {
     });
   });
 
+  suite("additionalDirectories", () => {
+    test("omits additionalDirectories when capability is not advertised", async () => {
+      await client.connect();
+      const agentCtx = client.getAgentContext();
+      assert.ok(agentCtx, "Agent context should be available");
+      const originalRequest = agentCtx.request.bind(agentCtx);
+      let capturedParams: any = null;
+      agentCtx.request = async (method: string, params: any) => {
+        if (method === "session/new") {
+          capturedParams = params;
+        }
+        return originalRequest(method, params);
+      };
+
+      try {
+        await client.newSession("/test/dir", ["/test/root2", "/test/root3"]);
+      } finally {
+        agentCtx.request = originalRequest;
+      }
+
+      assert.strictEqual(capturedParams.additionalDirectories, undefined);
+    });
+
+    test("omits additionalDirectories on loadSession when capability is not advertised", async () => {
+      await client.connect();
+      const session = await client.newSession("/test/dir");
+      const agentCtx = client.getAgentContext();
+      assert.ok(agentCtx, "Agent context should be available");
+      const originalRequest = agentCtx.request.bind(agentCtx);
+      let capturedParams: any = null;
+      agentCtx.request = async (method: string, params: any) => {
+        if (method === "session/load") {
+          capturedParams = params;
+        }
+        return originalRequest(method, params);
+      };
+
+      try {
+        await client.loadSession({
+          sessionId: session.sessionId,
+          cwd: "/test/dir",
+          additionalDirectories: ["/test/root2"],
+        });
+      } finally {
+        agentCtx.request = originalRequest;
+      }
+
+      assert.strictEqual(capturedParams.additionalDirectories, undefined);
+    });
+
+    test("omits additionalDirectories on forkSession when capability is not advertised", async () => {
+      const forkOnlySpawn = (
+        _command: string,
+        _args: string[],
+        _options: unknown
+      ): ChildProcess => {
+        return createMockProcess({
+          enableForkSession: true,
+        }) as unknown as ChildProcess;
+      };
+
+      const forkOnlyClient = new ACPClient({
+        agentConfig: {
+          id: "mock-fork-only",
+          name: "Mock Fork Only",
+          command: "mock",
+          args: [],
+        },
+        spawn: forkOnlySpawn,
+        skipAvailabilityCheck: true,
+      });
+
+      try {
+        await forkOnlyClient.connect();
+        const session = await forkOnlyClient.newSession("/test/dir");
+        const agentCtx = forkOnlyClient.getAgentContext();
+        assert.ok(agentCtx, "Agent context should be available");
+        const originalRequest = agentCtx.request.bind(agentCtx);
+        let capturedParams: any = null;
+        agentCtx.request = async (method: string, params: any) => {
+          if (method === "session/fork") {
+            capturedParams = params;
+          }
+          return originalRequest(method, params);
+        };
+
+        await forkOnlyClient.forkSession({
+          sessionId: session.sessionId,
+          cwd: "/test/dir",
+          additionalDirectories: ["/test/root2"],
+        });
+        assert.strictEqual(capturedParams.additionalDirectories, undefined);
+      } finally {
+        forkOnlyClient.dispose();
+      }
+    });
+
+    test("sends additionalDirectories on newSession when capability advertised", async () => {
+      const capSpawn = (
+        _command: string,
+        _args: string[],
+        _options: unknown
+      ): ChildProcess => {
+        return createMockProcess({
+          enableAdditionalDirectories: true,
+        }) as unknown as ChildProcess;
+      };
+
+      const capClient = new ACPClient({
+        agentConfig: {
+          id: "mock-cap",
+          name: "Mock Cap",
+          command: "mock",
+          args: [],
+        },
+        spawn: capSpawn,
+        skipAvailabilityCheck: true,
+      });
+
+      try {
+        await capClient.connect();
+        const agentCtx = capClient.getAgentContext();
+        assert.ok(agentCtx, "Agent context should be available");
+        const originalRequest = agentCtx.request.bind(agentCtx);
+        let capturedDirs: string[] | undefined;
+        agentCtx.request = async (method: string, params: any) => {
+          if (method === "session/new") {
+            capturedDirs = params.additionalDirectories;
+          }
+          return originalRequest(method, params);
+        };
+
+        await capClient.newSession("/test/dir", ["/test/root2"]);
+        assert.deepStrictEqual(capturedDirs, ["/test/root2"]);
+      } finally {
+        capClient.dispose();
+      }
+    });
+
+    test("sends additionalDirectories on loadSession when capability advertised", async () => {
+      const capSpawn = (
+        _command: string,
+        _args: string[],
+        _options: unknown
+      ): ChildProcess => {
+        return createMockProcess({
+          enableAdditionalDirectories: true,
+        }) as unknown as ChildProcess;
+      };
+
+      const capClient = new ACPClient({
+        agentConfig: {
+          id: "mock-cap",
+          name: "Mock Cap",
+          command: "mock",
+          args: [],
+        },
+        spawn: capSpawn,
+        skipAvailabilityCheck: true,
+      });
+
+      try {
+        await capClient.connect();
+        const session = await capClient.newSession("/test/dir");
+        const agentCtx = capClient.getAgentContext();
+        assert.ok(agentCtx, "Agent context should be available");
+        const originalRequest = agentCtx.request.bind(agentCtx);
+        let capturedDirs: string[] | undefined;
+        agentCtx.request = async (method: string, params: any) => {
+          if (method === "session/load") {
+            capturedDirs = params.additionalDirectories;
+          }
+          return originalRequest(method, params);
+        };
+
+        await capClient.loadSession({
+          sessionId: session.sessionId,
+          cwd: "/test/dir",
+          additionalDirectories: ["/test/root2", "/test/root3"],
+        });
+        assert.deepStrictEqual(capturedDirs, ["/test/root2", "/test/root3"]);
+      } finally {
+        capClient.dispose();
+      }
+    });
+
+    test("sends additionalDirectories on forkSession when capability advertised", async () => {
+      const capSpawn = (
+        _command: string,
+        _args: string[],
+        _options: unknown
+      ): ChildProcess => {
+        return createMockProcess({
+          enableAdditionalDirectories: true,
+          enableForkSession: true,
+          enableCloseSession: true,
+        }) as unknown as ChildProcess;
+      };
+
+      const capClient = new ACPClient({
+        agentConfig: {
+          id: "mock-cap",
+          name: "Mock Cap",
+          command: "mock",
+          args: [],
+        },
+        spawn: capSpawn,
+        skipAvailabilityCheck: true,
+      });
+
+      try {
+        await capClient.connect();
+        const session = await capClient.newSession("/test/dir");
+        const agentCtx = capClient.getAgentContext();
+        assert.ok(agentCtx, "Agent context should be available");
+        const originalRequest = agentCtx.request.bind(agentCtx);
+        let capturedDirs: string[] | undefined;
+        agentCtx.request = async (method: string, params: any) => {
+          // Capture params, then forward through the real mock server RPC path.
+          if (method === "session/fork") {
+            capturedDirs = params.additionalDirectories;
+          }
+          return originalRequest(method, params);
+        };
+
+        const response = await capClient.forkSession({
+          sessionId: session.sessionId,
+          cwd: "/test/dir",
+          additionalDirectories: ["/test/root2"],
+        });
+        assert.deepStrictEqual(capturedDirs, ["/test/root2"]);
+        assert.ok(response.sessionId.startsWith("mock-session-"));
+      } finally {
+        capClient.dispose();
+      }
+    });
+  });
+
   suite("sendMessage", () => {
     test("should send message and receive response", async () => {
       await client.connect();

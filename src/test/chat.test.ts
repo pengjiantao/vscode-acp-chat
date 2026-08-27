@@ -14,6 +14,7 @@ interface MockMemento {
 interface MockACPClient {
   setAgent: (config: unknown) => void;
   getAgentId: () => string;
+  getAgentName: () => string;
   setOnStateChange: (callback: (state: string) => void) => () => void;
   setOnSessionUpdate: (callback: (update: unknown) => void) => () => void;
   setOnStderr: (callback: (data: string) => void) => () => void;
@@ -29,7 +30,10 @@ interface MockACPClient {
   setOnElicitationComplete: (callback: unknown) => void;
   isConnected: () => boolean;
   connect: () => Promise<void>;
-  newSession: (dir: string) => Promise<void>;
+  newSession: (
+    dir: string,
+    additionalDirectories?: string[]
+  ) => Promise<{ sessionId: string }>;
   setMode: (modeId: string, sessionId?: string) => Promise<void>;
   setModel: (modelId: string, sessionId?: string) => Promise<void>;
   setConfigOption: (
@@ -71,6 +75,8 @@ class TestACPClient implements MockACPClient {
   public lastSetConfigOptionId: string | null = null;
   public lastSetConfigOptionValue: string | null = null;
   public lastSessionId: string | null = null;
+  public lastNewSessionDir: string | null = null;
+  public lastAdditionalDirectories: string[] | undefined = undefined;
 
   setAgent(config: any): void {
     if (config && config.id) {
@@ -79,6 +85,9 @@ class TestACPClient implements MockACPClient {
   }
   getAgentId(): string {
     return this.agentIdValue;
+  }
+  getAgentName(): string {
+    return "Test Agent";
   }
   setOnStateChange(): () => void {
     return () => {};
@@ -103,7 +112,14 @@ class TestACPClient implements MockACPClient {
     return false;
   }
   async connect(): Promise<void> {}
-  async newSession(): Promise<void> {}
+  async newSession(
+    dir: string,
+    additionalDirectories?: string[]
+  ): Promise<{ sessionId: string }> {
+    this.lastNewSessionDir = dir;
+    this.lastAdditionalDirectories = additionalDirectories;
+    return { sessionId: "test-session-new" };
+  }
 
   async setMode(modeId: string, sessionId?: string): Promise<void> {
     this.setModeCallCount++;
@@ -2758,6 +2774,71 @@ suite("ChatViewProvider", () => {
         (m: any) => m.type === "sessionUpdated" && m.title
       );
       assert.strictEqual(titleMsg, undefined);
+    });
+  });
+
+  suite("Additional directories on newSession", () => {
+    let originalWorkspaceFolders: typeof vscode.workspace.workspaceFolders;
+
+    setup(() => {
+      originalWorkspaceFolders = vscode.workspace.workspaceFolders;
+    });
+
+    teardown(() => {
+      Object.defineProperty(vscode.workspace, "workspaceFolders", {
+        value: originalWorkspaceFolders,
+        configurable: true,
+        writable: true,
+      });
+    });
+
+    function mockMultiRootWorkspace(): void {
+      Object.defineProperty(vscode.workspace, "workspaceFolders", {
+        value: [
+          { uri: vscode.Uri.file("/mock/root1") },
+          { uri: vscode.Uri.file("/mock/root2") },
+          { uri: vscode.Uri.file("/mock/root3") },
+        ],
+        configurable: true,
+        writable: true,
+      });
+    }
+
+    test("createNewSession passes additional workspace roots to newSession", async () => {
+      mockMultiRootWorkspace();
+      const client = new TestACPClient();
+      const provider = ChatViewProvider.createForTest(
+        mockExtensionUri,
+        client as any,
+        memento as any
+      );
+
+      await provider.createNewSession("test-agent");
+
+      assert.strictEqual(client.lastNewSessionDir, "/mock/root1");
+      assert.deepStrictEqual(client.lastAdditionalDirectories, [
+        "/mock/root2",
+        "/mock/root3",
+      ]);
+    });
+
+    test("createNewSession passes no additional directories in single-root workspace", async () => {
+      Object.defineProperty(vscode.workspace, "workspaceFolders", {
+        value: [{ uri: vscode.Uri.file("/mock/root1") }],
+        configurable: true,
+        writable: true,
+      });
+      const client = new TestACPClient();
+      const provider = ChatViewProvider.createForTest(
+        mockExtensionUri,
+        client as any,
+        memento as any
+      );
+
+      await provider.createNewSession("test-agent");
+
+      assert.strictEqual(client.lastNewSessionDir, "/mock/root1");
+      assert.deepStrictEqual(client.lastAdditionalDirectories, []);
     });
   });
 });
