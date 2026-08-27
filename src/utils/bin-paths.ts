@@ -1,4 +1,4 @@
-import { execSync } from "child_process";
+import { execSync, spawnSync } from "child_process";
 import * as path from "path";
 import * as fs from "fs";
 import * as vscode from "vscode";
@@ -20,13 +20,99 @@ function isExecutableFile(p: string): boolean {
 }
 
 /**
+ * Merges a shell-provided PATH with the process PATH.
+ *
+ * Shell entries take precedence and are deduplicated. Only shell entries that
+ * resolve to an existing directory are kept — interactive startup files may
+ * print arbitrary text to stdout (banners, debug echoes), which would otherwise
+ * be parsed as bogus PATH entries.
+ */
+export function mergePathEntries(
+  shellPath: string,
+  processPath: string,
+  pathSep: string
+): string {
+  const merged: string[] = [];
+  for (const dir of shellPath.split(pathSep)) {
+    if (dir && fs.existsSync(dir) && !merged.includes(dir)) {
+      merged.push(dir);
+    }
+  }
+  for (const dir of processPath.split(pathSep)) {
+    if (dir && !merged.includes(dir)) {
+      merged.push(dir);
+    }
+  }
+  return merged.join(pathSep);
+}
+
+/**
+ * Returns the PATH as seen by the user's interactive terminal shell.
+ *
+ * The extension host inherits the environment of the process that launched
+ * VS Code (e.g. a GUI launcher), which often lacks PATH entries that are only
+ * added by shell startup files (.bashrc/.zshrc/...). This spawns the user's
+ * configured shell once (cached) in interactive mode to capture those entries,
+ * then merges them with the process PATH (shell entries take precedence).
+ * Falls back to the process PATH if the shell cannot be spawned.
+ */
+let cachedShellPath: string | null = null;
+
+function getShellPath(): string {
+  if (cachedShellPath !== null) {
+    return cachedShellPath;
+  }
+
+  cachedShellPath = process.env.PATH || "";
+  const pathSep = process.platform === "win32" ? ";" : ":";
+
+  try {
+    const shell = vscode.env.shell || process.env.SHELL || "";
+    const base = path.basename(shell).toLowerCase();
+
+    // On Windows the terminal inherits the process environment, so there is
+    // nothing extra to capture; spawning cmd.exe is also very slow.
+    if (!shell || process.platform === "win32") {
+      return cachedShellPath;
+    }
+
+    const args = base.includes("fish")
+      ? ["-ic", 'string join ":" $PATH']
+      : ["-ic", 'echo "$PATH"'];
+
+    const result = spawnSync(shell, args, {
+      timeout: 2000,
+      stdio: ["ignore", "pipe", "ignore"],
+      encoding: "utf8",
+    });
+
+    const shellPath = result.stdout?.trim();
+    if (result.status === 0 && shellPath) {
+      cachedShellPath = mergePathEntries(
+        shellPath,
+        process.env.PATH || "",
+        pathSep
+      );
+    } else {
+      console.debug(
+        `[bin-paths] Shell PATH capture failed (status=${result.status}, error=${result.error})`
+      );
+    }
+  } catch (err) {
+    console.debug("[bin-paths] Shell PATH capture threw:", err);
+  }
+
+  return cachedShellPath;
+}
+
+/**
  * Pure filesystem lookup of a command name across PATH directories,
  * equivalent to `which`/`where` but without spawning a subprocess
  * (subprocess spawn via cmd.exe is extremely slow on Windows).
  */
 function findOnPath(command: string): boolean {
   const pathSep = process.platform === "win32" ? ";" : ":";
-  const dirs = (process.env.PATH || "").split(pathSep);
+  const dirs = getShellPath().split(pathSep);
   for (const dir of dirs) {
     if (!dir) continue;
     const base = path.join(dir, command);
@@ -105,6 +191,7 @@ export function getGlobalBinPaths(): string[] {
         ? [path.join(process.env.LOCALAPPDATA || "", "pnpm")]
         : [
             path.join(home, ".local/share/pnpm"),
+            path.join(home, ".local/share/pnpm/bin"),
             path.join(home, ".pnpm-global/bin"),
             path.join(home, ".npm-global/bin"),
             path.join(home, ".local/bin"),
