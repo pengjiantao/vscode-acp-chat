@@ -274,7 +274,8 @@ type TerminalOutputCallback = (
   params: TerminalOutputRequest
 ) => Promise<TerminalOutputResponse>;
 type WaitForTerminalExitCallback = (
-  params: WaitForTerminalExitRequest
+  params: WaitForTerminalExitRequest,
+  options?: { signal?: AbortSignal }
 ) => Promise<WaitForTerminalExitResponse>;
 type KillTerminalCommandCallback = (
   params: KillTerminalRequest
@@ -799,10 +800,11 @@ export class ACPClient {
       };
 
       const handleWaitForTerminalExit = async (
-        params: WaitForTerminalExitRequest
+        params: WaitForTerminalExitRequest,
+        options?: { signal?: AbortSignal }
       ): Promise<WaitForTerminalExitResponse> => {
         if (this.waitForTerminalExitHandler) {
-          return this.waitForTerminalExitHandler(params);
+          return this.waitForTerminalExitHandler(params, options);
         }
         throw new Error("No waitForTerminalExit handler registered");
       };
@@ -830,57 +832,58 @@ export class ACPClient {
         .client({ name: "vscode-acp-chat" })
         .onRequest(
           acp.methods.client.session.requestPermission,
-          (ctx: { params: RequestPermissionRequest }) =>
+          (ctx: acp.ClientRequestContext<RequestPermissionRequest>) =>
             this.handleRequestPermission(ctx.params)
         )
         .onRequest(
           acp.methods.client.elicitation.create,
-          (ctx: { params: CreateElicitationRequest }) =>
+          (ctx: acp.ClientRequestContext<CreateElicitationRequest>) =>
             this.handleElicitationRequest(ctx.params)
         )
         .onNotification(
           acp.methods.client.elicitation.complete,
-          (ctx: { params: CompleteElicitationNotification }) =>
-            this.handleElicitationComplete(ctx.params)
+          (
+            ctx: acp.ClientNotificationContext<CompleteElicitationNotification>
+          ) => this.handleElicitationComplete(ctx.params)
         )
         .onNotification(
           acp.methods.client.session.update,
-          (ctx: { params: SessionNotification }) =>
+          (ctx: acp.ClientNotificationContext<SessionNotification>) =>
             handleSessionUpdate(ctx.params)
         )
         .onRequest(
           acp.methods.client.fs.readTextFile,
-          (ctx: { params: ReadTextFileRequest }) =>
+          (ctx: acp.ClientRequestContext<ReadTextFileRequest>) =>
             handleReadTextFile(ctx.params)
         )
         .onRequest(
           acp.methods.client.fs.writeTextFile,
-          (ctx: { params: WriteTextFileRequest }) =>
+          (ctx: acp.ClientRequestContext<WriteTextFileRequest>) =>
             handleWriteTextFile(ctx.params)
         )
         .onRequest(
           acp.methods.client.terminal.create,
-          (ctx: { params: CreateTerminalRequest }) =>
+          (ctx: acp.ClientRequestContext<CreateTerminalRequest>) =>
             handleCreateTerminal(ctx.params)
         )
         .onRequest(
           acp.methods.client.terminal.output,
-          (ctx: { params: TerminalOutputRequest }) =>
+          (ctx: acp.ClientRequestContext<TerminalOutputRequest>) =>
             handleTerminalOutput(ctx.params)
         )
         .onRequest(
           acp.methods.client.terminal.waitForExit,
-          (ctx: { params: WaitForTerminalExitRequest }) =>
-            handleWaitForTerminalExit(ctx.params)
+          (ctx: acp.ClientRequestContext<WaitForTerminalExitRequest>) =>
+            handleWaitForTerminalExit(ctx.params, { signal: ctx.signal })
         )
         .onRequest(
           acp.methods.client.terminal.kill,
-          (ctx: { params: KillTerminalRequest }) =>
+          (ctx: acp.ClientRequestContext<KillTerminalRequest>) =>
             handleKillTerminal(ctx.params)
         )
         .onRequest(
           acp.methods.client.terminal.release,
-          (ctx: { params: ReleaseTerminalRequest }) =>
+          (ctx: acp.ClientRequestContext<ReleaseTerminalRequest>) =>
             handleReleaseTerminal(ctx.params)
         );
 

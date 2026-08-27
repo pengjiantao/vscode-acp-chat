@@ -2,6 +2,7 @@ import * as assert from "assert";
 import * as fs from "fs";
 import * as os from "os";
 import * as path from "path";
+import { RequestError } from "@agentclientprotocol/sdk";
 import { TerminalHandler } from "../acp/terminal-handler";
 
 function delay(ms: number): Promise<void> {
@@ -226,6 +227,78 @@ suite("TerminalHandler", () => {
           }),
         /Terminal not found: bad-id/
       );
+    });
+
+    test("should reject with RequestCancelled when the signal aborts", async () => {
+      const { terminalId } = await handler.handleCreateTerminal({
+        sessionId: SID,
+        command: "sleep 30",
+      });
+      const controller = new AbortController();
+      const waitPromise = handler.handleWaitForTerminalExit(
+        { sessionId: SID, terminalId },
+        { signal: controller.signal }
+      );
+      await delay(50);
+      controller.abort();
+      await assert.rejects(waitPromise, (error) => {
+        assert.ok(error instanceof RequestError);
+        assert.strictEqual(error.code, -32800);
+        return true;
+      });
+    });
+
+    test("should reject immediately with RequestCancelled when already aborted", async () => {
+      const { terminalId } = await handler.handleCreateTerminal({
+        sessionId: SID,
+        command: "sleep 30",
+      });
+      const controller = new AbortController();
+      controller.abort();
+      await assert.rejects(
+        handler.handleWaitForTerminalExit(
+          { sessionId: SID, terminalId },
+          { signal: controller.signal }
+        ),
+        (error) => {
+          assert.ok(error instanceof RequestError);
+          assert.strictEqual(error.code, -32800);
+          return true;
+        }
+      );
+    });
+
+    test("should preserve the peer's RequestCancelled reason on abort", async () => {
+      const { terminalId } = await handler.handleCreateTerminal({
+        sessionId: SID,
+        command: "sleep 30",
+      });
+      const controller = new AbortController();
+      const reason = new RequestError(-32800, "cancelled by agent");
+      const waitPromise = handler.handleWaitForTerminalExit(
+        { sessionId: SID, terminalId },
+        { signal: controller.signal }
+      );
+      await delay(50);
+      controller.abort(reason);
+      await assert.rejects(waitPromise, (error) => {
+        assert.strictEqual(error, reason);
+        return true;
+      });
+    });
+
+    test("should still resolve normally when the signal never aborts", async () => {
+      const { terminalId } = await handler.handleCreateTerminal({
+        sessionId: SID,
+        command: "exit 0",
+      });
+      const controller = new AbortController();
+      const result = await handler.handleWaitForTerminalExit(
+        { sessionId: SID, terminalId },
+        { signal: controller.signal }
+      );
+      assert.strictEqual(result.exitCode, 0);
+      assert.strictEqual(controller.signal.aborted, false);
     });
   });
 

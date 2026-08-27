@@ -1,17 +1,18 @@
 import * as vscode from "vscode";
 import { spawn } from "child_process";
 import { killProcessTree } from "../utils/process-utils";
-import type {
-  CreateTerminalRequest,
-  CreateTerminalResponse,
-  TerminalOutputRequest,
-  TerminalOutputResponse,
-  WaitForTerminalExitRequest,
-  WaitForTerminalExitResponse,
-  KillTerminalRequest,
-  KillTerminalResponse,
-  ReleaseTerminalRequest,
-  ReleaseTerminalResponse,
+import {
+  RequestError,
+  type CreateTerminalRequest,
+  type CreateTerminalResponse,
+  type TerminalOutputRequest,
+  type TerminalOutputResponse,
+  type WaitForTerminalExitRequest,
+  type WaitForTerminalExitResponse,
+  type KillTerminalRequest,
+  type KillTerminalResponse,
+  type ReleaseTerminalRequest,
+  type ReleaseTerminalResponse,
 } from "@agentclientprotocol/sdk";
 
 const FORCE_KILL_DELAY_MS = 1000;
@@ -145,21 +146,63 @@ export class TerminalHandler {
     };
   }
 
-  /** Resolve once the terminal's process has exited, returning its exit code and signal. */
+  /**
+   * Resolve once the terminal's process has exited, returning its exit code
+   * and signal. Honors the ACP request's cancellation signal: when the agent
+   * cancels the wait (via `$/cancel_request`), rejects with RequestCancelled
+   * instead of waiting for the process to finish.
+   */
   async handleWaitForTerminalExit(
-    params: WaitForTerminalExitRequest
+    params: WaitForTerminalExitRequest,
+    options: { signal?: AbortSignal } = {}
   ): Promise<WaitForTerminalExitResponse> {
     const terminal = this.terminals.get(params.terminalId);
     if (!terminal) {
       throw new Error(`Terminal not found: ${params.terminalId}`);
     }
 
-    await terminal.exitPromise;
+    await this.waitForExitOrCancelled(terminal, options.signal);
 
     return {
       exitCode: terminal.exitCode,
       ...(terminal.signal !== null && { signal: terminal.signal }),
     };
+  }
+
+  /** Await `terminal`'s exit, rejecting early if `signal` aborts first. */
+  private async waitForExitOrCancelled(
+    terminal: ManagedTerminal,
+    signal: AbortSignal | undefined
+  ): Promise<void> {
+    if (!signal) {
+      await terminal.exitPromise;
+      return;
+    }
+
+    let onAbort: (() => void) | null = null;
+    const cancelled = new Promise<never>((_, reject) => {
+      // Preserve the peer's reason when it already is a RequestCancelled error.
+      const cancelledError = (): RequestError => {
+        const reason = signal.reason;
+        return reason instanceof RequestError && reason.code === -32800
+          ? reason
+          : RequestError.requestCancelled();
+      };
+      if (signal.aborted) {
+        reject(cancelledError());
+        return;
+      }
+      onAbort = () => reject(cancelledError());
+      signal.addEventListener("abort", onAbort, { once: true });
+    });
+    // Avoid an unhandled rejection when the exit promise wins the race.
+    cancelled.catch(() => {});
+
+    try {
+      await Promise.race([terminal.exitPromise, cancelled]);
+    } finally {
+      if (onAbort) signal.removeEventListener("abort", onAbort);
+    }
   }
 
   /** Send SIGTERM (then SIGKILL after a delay) to a terminal's process tree. */

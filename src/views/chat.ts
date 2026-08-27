@@ -389,9 +389,9 @@ export class ChatViewProvider
       return this.terminalHandler.handleTerminalOutput(params);
     });
 
-    client.setOnWaitForTerminalExit(async (params) => {
-      return this.terminalHandler.handleWaitForTerminalExit(params);
-    });
+    client.setOnWaitForTerminalExit(async (params, options) =>
+      this.terminalHandler.handleWaitForTerminalExit(params, options)
+    );
 
     client.setOnKillTerminalCommand(async (params) => {
       return this.terminalHandler.handleKillTerminalCommand(params);
