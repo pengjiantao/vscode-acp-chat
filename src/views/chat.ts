@@ -554,7 +554,7 @@ export class ChatViewProvider
           if (message.modeId) {
             const agentId = message.agentId || this.activeAgentId;
             const sessionId = message.sessionId || this.activeSessionId;
-            await this.handleModeChange(agentId, sessionId, message.modeId);
+            await this.handleModeChange(message.modeId, agentId, sessionId);
           }
           break;
         }
@@ -563,7 +563,7 @@ export class ChatViewProvider
           if (message.modelId) {
             const agentId = message.agentId || this.activeAgentId;
             const sessionId = message.sessionId || this.activeSessionId;
-            await this.handleModelChange(agentId, sessionId, message.modelId);
+            await this.handleModelChange(message.modelId, agentId, sessionId);
           }
           break;
         }
@@ -573,10 +573,10 @@ export class ChatViewProvider
             const agentId = message.agentId || this.activeAgentId;
             const sessionId = message.sessionId || this.activeSessionId;
             await this.handleConfigOptionChange(
-              agentId,
-              sessionId,
               message.configId,
-              message.value
+              message.value,
+              agentId,
+              sessionId
             );
           }
           break;
@@ -2120,29 +2120,19 @@ export class ChatViewProvider
   }
 
   public async handleModeChange(
-    agentIdOrModeId: string,
-    sessionId?: string | null,
-    maybeModeId?: string
+    modeId: string,
+    agentId: string = this.acpClient?.getAgentId?.() || this.activeAgentId,
+    sessionId: string | null = this.activeSessionId
   ): Promise<void> {
-    let agentId = this.acpClient?.getAgentId?.() || this.activeAgentId;
-    let targetSessionId = this.activeSessionId;
-    let modeId = agentIdOrModeId;
-
-    if (maybeModeId !== undefined) {
-      agentId = agentIdOrModeId;
-      targetSessionId = sessionId ?? this.activeSessionId;
-      modeId = maybeModeId;
-    }
-
     const client = this.getClient(agentId);
     if (client) {
       try {
-        await client.setMode(modeId, targetSessionId ?? undefined);
+        await client.setMode(modeId, sessionId ?? undefined);
         await this.updateAgentPreference(agentId, (pref) => ({
           ...pref,
           modeId,
         }));
-        this.sendSessionMetadata(agentId, targetSessionId ?? undefined);
+        this.sendSessionMetadata(agentId, sessionId ?? undefined);
       } catch (error) {
         console.error("[Chat] Failed to set mode:", error);
       }
@@ -2150,34 +2140,20 @@ export class ChatViewProvider
   }
 
   public async handleModelChange(
-    agentIdOrModelId: string,
-    sessionId?: string | null,
-    maybeModelId?: string
+    modelId: string,
+    agentId: string = this.acpClient?.getAgentId?.() || this.activeAgentId,
+    sessionId: string | null = this.activeSessionId
   ): Promise<void> {
-    let agentId = this.acpClient?.getAgentId?.() || this.activeAgentId;
-    let targetSessionId = this.activeSessionId;
-    let modelId = agentIdOrModelId;
-
-    if (maybeModelId !== undefined) {
-      agentId = agentIdOrModelId;
-      targetSessionId = sessionId ?? this.activeSessionId;
-      modelId = maybeModelId;
-    }
-
     const client = this.getClient(agentId);
     if (client) {
       try {
-        await client.setModel(modelId, targetSessionId ?? undefined);
+        await client.setModel(modelId, sessionId ?? undefined);
         await this.updateAgentPreference(agentId, (pref) => ({
           ...pref,
           modelId,
         }));
-        await this.restorePerModelConfigOptions(
-          modelId,
-          agentId,
-          targetSessionId!
-        );
-        this.sendSessionMetadata(agentId, targetSessionId ?? undefined);
+        await this.restorePerModelConfigOptions(modelId, agentId, sessionId!);
+        this.sendSessionMetadata(agentId, sessionId ?? undefined);
       } catch (error) {
         console.error("[Chat] Failed to set model:", error);
       }
@@ -2185,34 +2161,18 @@ export class ChatViewProvider
   }
 
   public async handleConfigOptionChange(
-    agentIdOrConfigId: string,
-    sessionIdOrValue?: string | null,
-    maybeConfigId?: string,
-    maybeValue?: string
+    configId: string,
+    value: string,
+    agentId: string = this.acpClient?.getAgentId?.() || this.activeAgentId,
+    sessionId: string | null = this.activeSessionId
   ): Promise<void> {
-    let agentId = this.acpClient?.getAgentId?.() || this.activeAgentId;
-    let targetSessionId = this.activeSessionId;
-    let configId = agentIdOrConfigId;
-    let value = sessionIdOrValue as string;
-
-    if (maybeConfigId !== undefined && maybeValue !== undefined) {
-      agentId = agentIdOrConfigId;
-      targetSessionId = sessionIdOrValue ?? this.activeSessionId;
-      configId = maybeConfigId;
-      value = maybeValue;
-    }
-
     const client = this.getClient(agentId);
     if (client) {
       try {
-        await client.setConfigOption(
-          configId,
-          value,
-          targetSessionId ?? undefined
-        );
+        await client.setConfigOption(configId, value, sessionId ?? undefined);
         const thoughtLevelIds = this.getThoughtLevelConfigOptionIds(
           agentId,
-          targetSessionId!
+          sessionId!
         );
         await this.updateAgentPreference(agentId, (pref) => {
           const updated: AgentPreference = {
@@ -2232,7 +2192,7 @@ export class ChatViewProvider
           }
           return updated;
         });
-        this.sendSessionMetadata(agentId, targetSessionId ?? undefined);
+        this.sendSessionMetadata(agentId, sessionId ?? undefined);
       } catch (error) {
         console.error("[Chat] Failed to set config option:", error);
       }
@@ -2243,14 +2203,12 @@ export class ChatViewProvider
   // Preferences & Helpers
   // -------------------------------------------------------------------
 
-  public getAgentPreferences(agentId?: string): AgentPreference {
-    const targetId =
-      agentId || this.acpClient?.getAgentId?.() || this.activeAgentId;
+  public getAgentPreferences(agentId: string): AgentPreference {
     const all =
       (this.globalState.get<AgentPreferences>(
         AGENT_PREFS_KEY
       ) as AgentPreferences) || {};
-    return all[targetId] || { configOptionValues: {}, starredModels: [] };
+    return all[agentId] || { configOptionValues: {}, starredModels: [] };
   }
 
   public async updateAgentPreference(

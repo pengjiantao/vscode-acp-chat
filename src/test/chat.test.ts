@@ -300,7 +300,7 @@ suite("ChatViewProvider", () => {
       );
 
       const restoreMethod = (provider as any).restoreSessionPreferences;
-      await restoreMethod.call(provider);
+      await restoreMethod.call(provider, "test-agent", "test-session");
 
       assert.strictEqual(client.lastSetModeId, "test-mode");
       assert.strictEqual(client.getSetModeCallCount(), 1);
@@ -335,7 +335,7 @@ suite("ChatViewProvider", () => {
       );
 
       const restoreMethod = (provider as any).restoreSessionPreferences;
-      await restoreMethod.call(provider);
+      await restoreMethod.call(provider, "test-agent", "test-session");
 
       assert.strictEqual(client.lastSetModelId, "gpt-4");
       assert.strictEqual(client.getSetModelCallCount(), 1);
@@ -370,7 +370,7 @@ suite("ChatViewProvider", () => {
       );
 
       const restoreMethod = (provider as any).restoreSessionPreferences;
-      await restoreMethod.call(provider);
+      await restoreMethod.call(provider, "test-agent", "test-session");
 
       assert.strictEqual(client.getSetModeCallCount(), 0);
     });
@@ -404,7 +404,7 @@ suite("ChatViewProvider", () => {
       );
 
       const restoreMethod = (provider as any).restoreSessionPreferences;
-      await restoreMethod.call(provider);
+      await restoreMethod.call(provider, "test-agent", "test-session");
 
       assert.strictEqual(client.getSetModelCallCount(), 0);
     });
@@ -417,7 +417,7 @@ suite("ChatViewProvider", () => {
       );
 
       const restoreMethod = (provider as any).restoreSessionPreferences;
-      await restoreMethod.call(provider);
+      await restoreMethod.call(provider, "test-agent", "test-session");
 
       assert.strictEqual(acpClient.getSetModeCallCount(), 0);
       assert.strictEqual(acpClient.getSetModelCallCount(), 0);
@@ -454,7 +454,9 @@ suite("ChatViewProvider", () => {
 
       const restoreMethod = (provider as any).restoreSessionPreferences;
 
-      await assert.rejects(() => restoreMethod.call(provider));
+      await assert.rejects(() =>
+        restoreMethod.call(provider, "test-agent", "test-session")
+      );
     });
   });
 
@@ -683,7 +685,7 @@ suite("ChatViewProvider", () => {
       );
 
       const restoreMethod = (provider as any).restoreSessionPreferences;
-      await restoreMethod.call(provider);
+      await restoreMethod.call(provider, "agent-b", "test-session");
 
       assert.strictEqual(client.lastSetModeId, "mode-b");
       assert.strictEqual(client.lastSetModelId, "model-b");
@@ -1961,7 +1963,10 @@ suite("ChatViewProvider", () => {
         memento as any
       );
 
-      await (provider as any).restoreSessionPreferences();
+      await (provider as any).restoreSessionPreferences(
+        "test-agent",
+        "test-session"
+      );
 
       // First restores global configOptionValues ("low"), then overrides with per-model ("high")
       assert.strictEqual(client.lastSetConfigOptionId, "thought_level");
