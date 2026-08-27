@@ -424,26 +424,25 @@ const BaseRenderer: ToolRenderer = {
 
 // 专用渲染器映射
 function renderFileEditDetails(info: ToolCallSummary): string {
-  let html = '<div class="tool-details-panel">';
   const diffItem = info.content?.find((c) => c.type === "diff");
   if (diffItem) {
-    html += renderDiff(diffItem.path, diffItem.oldText, diffItem.newText);
-  } else {
-    if (info.content) {
-      for (const item of info.content) {
-        if (item.type === "content" && item.content?.text) {
-          html += `<div class="code-block-wrapper"><pre class="tool-output">${escapeHtml(item.content.text)}</pre></div>`;
-        }
+    return renderDiff(diffItem.path, diffItem.oldText, diffItem.newText);
+  }
+  let html = '<div class="tool-details-panel">';
+  if (info.content) {
+    for (const item of info.content) {
+      if (item.type === "content" && item.content?.text) {
+        html += `<div class="code-block-wrapper"><pre class="tool-output">${escapeHtml(item.content.text)}</pre></div>`;
       }
     }
-    if (info.terminalOutput) {
-      const hasAnsi = hasAnsiCodes(info.terminalOutput);
-      const outputHtml = hasAnsi
-        ? ansiToHtml(info.terminalOutput)
-        : escapeHtml(info.terminalOutput);
-      const terminalClass = hasAnsi ? " terminal" : "";
-      html += `<div class="code-block-wrapper"><pre class="tool-output${terminalClass}">${outputHtml}</pre></div>`;
-    }
+  }
+  if (info.terminalOutput) {
+    const hasAnsi = hasAnsiCodes(info.terminalOutput);
+    const outputHtml = hasAnsi
+      ? ansiToHtml(info.terminalOutput)
+      : escapeHtml(info.terminalOutput);
+    const terminalClass = hasAnsi ? " terminal" : "";
+    html += `<div class="code-block-wrapper"><pre class="tool-output${terminalClass}">${outputHtml}</pre></div>`;
   }
   html += "</div>";
   return html;
