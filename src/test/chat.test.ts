@@ -3045,11 +3045,11 @@ suite("ChatViewProvider", () => {
 
       await provider.createNewSession("test-agent");
 
-      assert.strictEqual(client.lastNewSessionDir, "/mock/root1");
-      assert.deepStrictEqual(client.lastAdditionalDirectories, [
-        "/mock/root2",
-        "/mock/root3",
-      ]);
+      const roots = ["/mock/root1", "/mock/root2", "/mock/root3"].map(
+        (root) => vscode.Uri.file(root).fsPath
+      );
+      assert.strictEqual(client.lastNewSessionDir, roots[0]);
+      assert.deepStrictEqual(client.lastAdditionalDirectories, roots.slice(1));
     });
 
     test("createNewSession passes no additional directories in single-root workspace", async () => {
@@ -3067,7 +3067,10 @@ suite("ChatViewProvider", () => {
 
       await provider.createNewSession("test-agent");
 
-      assert.strictEqual(client.lastNewSessionDir, "/mock/root1");
+      assert.strictEqual(
+        client.lastNewSessionDir,
+        vscode.Uri.file("/mock/root1").fsPath
+      );
       assert.deepStrictEqual(client.lastAdditionalDirectories, []);
     });
   });

@@ -45,6 +45,11 @@ function isProcessAlive(pid: number): boolean {
 
 const SID = "test-session";
 
+// `sleep` only exists on POSIX (on Windows it is just a PowerShell alias), so
+// use a command that stays running on both platforms for the abort/kill tests.
+const LONG_RUNNING_COMMAND =
+  process.platform === "win32" ? "ping -n 30 127.0.0.1" : "sleep 30";
+
 suite("TerminalHandler", () => {
   let handler: TerminalHandler;
 
@@ -159,7 +164,7 @@ suite("TerminalHandler", () => {
     test("should return null exitStatus while command is still running", async () => {
       const { terminalId } = await handler.handleCreateTerminal({
         sessionId: SID,
-        command: "sleep 10",
+        command: LONG_RUNNING_COMMAND,
       });
       const { exitStatus } = await handler.handleTerminalOutput({
         sessionId: SID,
@@ -232,7 +237,7 @@ suite("TerminalHandler", () => {
     test("should reject with RequestCancelled when the signal aborts", async () => {
       const { terminalId } = await handler.handleCreateTerminal({
         sessionId: SID,
-        command: "sleep 30",
+        command: LONG_RUNNING_COMMAND,
       });
       const controller = new AbortController();
       const waitPromise = handler.handleWaitForTerminalExit(
@@ -251,7 +256,7 @@ suite("TerminalHandler", () => {
     test("should reject immediately with RequestCancelled when already aborted", async () => {
       const { terminalId } = await handler.handleCreateTerminal({
         sessionId: SID,
-        command: "sleep 30",
+        command: LONG_RUNNING_COMMAND,
       });
       const controller = new AbortController();
       controller.abort();
@@ -271,7 +276,7 @@ suite("TerminalHandler", () => {
     test("should preserve the peer's RequestCancelled reason on abort", async () => {
       const { terminalId } = await handler.handleCreateTerminal({
         sessionId: SID,
-        command: "sleep 30",
+        command: LONG_RUNNING_COMMAND,
       });
       const controller = new AbortController();
       const reason = new RequestError(-32800, "cancelled by agent");
@@ -306,7 +311,7 @@ suite("TerminalHandler", () => {
     test("should kill a running process", async () => {
       const { terminalId } = await handler.handleCreateTerminal({
         sessionId: SID,
-        command: "sleep 30",
+        command: LONG_RUNNING_COMMAND,
       });
       await delay(50);
       await handler.handleKillTerminalCommand({ sessionId: SID, terminalId });
@@ -388,7 +393,7 @@ suite("TerminalHandler", () => {
     test("should release a terminal and clean up", async () => {
       const { terminalId } = await handler.handleCreateTerminal({
         sessionId: SID,
-        command: "sleep 30",
+        command: LONG_RUNNING_COMMAND,
       });
       await delay(50);
       await handler.handleReleaseTerminal({ sessionId: SID, terminalId });
@@ -411,11 +416,11 @@ suite("TerminalHandler", () => {
     test("should clean up all terminals", async () => {
       const { terminalId: id1 } = await handler.handleCreateTerminal({
         sessionId: SID,
-        command: "sleep 30",
+        command: LONG_RUNNING_COMMAND,
       });
       const { terminalId: id2 } = await handler.handleCreateTerminal({
         sessionId: SID,
-        command: "sleep 30",
+        command: LONG_RUNNING_COMMAND,
       });
       await delay(50);
       handler.dispose();
