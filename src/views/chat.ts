@@ -1539,6 +1539,8 @@ export class ChatViewProvider
         this.toolCalls.delete(toolCallId);
         this.postMessage({
           type: "toolCallComplete",
+          agentId: state.agentId,
+          sessionId: state.sessionId,
           toolCallId,
           status: stopReason === "error" ? "failed" : "completed",
           title: state.title,
@@ -1617,10 +1619,12 @@ export class ChatViewProvider
         if (state) state.pending = false;
         this.toolCalls.delete(update.toolCallId);
         const terminalOutput = this.extractTerminalOutput(update.rawOutput);
+        const targetSessionId = state?.sessionId || sessionId;
+        const targetAgentId = state?.agentId || agentId;
         this.postMessage({
           type: "toolCallComplete",
-          agentId,
-          sessionId,
+          agentId: targetAgentId,
+          sessionId: targetSessionId,
           toolCallId: update.toolCallId,
           status: update.status,
           title: update.title || state?.title,
@@ -1648,11 +1652,13 @@ export class ChatViewProvider
         if (state) state.pending = false;
         this.toolCalls.delete(update.toolCallId);
         const terminalOutput = this.extractTerminalOutput(update.rawOutput);
+        const targetSessionId = state?.sessionId || sessionId;
+        const targetAgentId = state?.agentId || agentId;
 
         this.postMessage({
           type: "toolCallComplete",
-          agentId,
-          sessionId,
+          agentId: targetAgentId,
+          sessionId: targetSessionId,
           toolCallId: update.toolCallId,
           status: update.status,
           title: update.title || state?.title,

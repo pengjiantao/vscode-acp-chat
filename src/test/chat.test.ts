@@ -1244,6 +1244,85 @@ suite("ChatViewProvider", () => {
         "synthesized completion should clear tool call state"
       );
     });
+
+    test("routes a late complete update to the tool's owning session, not the active tab", async () => {
+      const provider = ChatViewProvider.createForTest(
+        mockExtensionUri,
+        acpClient as any,
+        memento as any
+      );
+      const messages: any[] = [];
+      (provider as any).postMessage = (msg: any) => messages.push(msg);
+
+      await (provider as any).handleSessionUpdate({
+        sessionId: "session-a",
+        update: {
+          sessionUpdate: "tool_call",
+          toolCallId: "late-complete-tool",
+          title: "Editing files",
+          kind: "edit",
+          status: "in_progress",
+        },
+      });
+
+      (provider as any).activeSessionId = "session-b";
+
+      await (provider as any).handleSessionUpdate({
+        update: {
+          sessionUpdate: "tool_call_update",
+          toolCallId: "late-complete-tool",
+          status: "completed",
+        },
+      });
+
+      const complete = messages.find((m) => m.type === "toolCallComplete");
+      assert.ok(complete, "late complete update should finalize the tool");
+      assert.strictEqual(complete.toolCallId, "late-complete-tool");
+      assert.strictEqual(
+        complete.sessionId,
+        "session-a",
+        "complete should be routed to the tool's owning session, not the active tab"
+      );
+      assert.strictEqual(
+        (provider as any).toolCalls.has("late-complete-tool"),
+        false,
+        "late complete should clear tool call state"
+      );
+    });
+
+    test("synthesized completion routes to the tool's owning session, not the active tab", async () => {
+      const provider = ChatViewProvider.createForTest(
+        mockExtensionUri,
+        acpClient as any,
+        memento as any
+      );
+      const messages: any[] = [];
+      (provider as any).postMessage = (msg: any) => messages.push(msg);
+
+      await (provider as any).handleSessionUpdate({
+        sessionId: "session-a",
+        update: {
+          sessionUpdate: "tool_call",
+          toolCallId: "synthesized-tool",
+          title: "Editing files",
+          kind: "edit",
+          status: "in_progress",
+        },
+      });
+
+      (provider as any).activeSessionId = "session-b";
+
+      await (provider as any).finalizePendingToolCalls("end_turn");
+
+      const complete = messages.find((m) => m.type === "toolCallComplete");
+      assert.ok(complete, "pending tool should be synthesized as complete");
+      assert.strictEqual(complete.toolCallId, "synthesized-tool");
+      assert.strictEqual(
+        complete.sessionId,
+        "session-a",
+        "synthesized completion should be routed to the tool's owning session, not the active tab"
+      );
+    });
   });
 
   suite("Context Usage Indicator", () => {
