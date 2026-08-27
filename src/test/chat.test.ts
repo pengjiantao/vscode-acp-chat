@@ -889,6 +889,236 @@ suite("ChatViewProvider", () => {
     });
   });
 
+  suite("Plan Updates", () => {
+    function createPlanProvider() {
+      const provider = ChatViewProvider.createForTest(
+        mockExtensionUri,
+        acpClient as any,
+        memento as any
+      );
+      const messages: any[] = [];
+      (provider as any).postMessage = (msg: any) => messages.push(msg);
+      return { provider, messages };
+    }
+
+    test("plan_update items posts a plan message with planId", async () => {
+      const { provider, messages } = createPlanProvider();
+      const entries = [
+        { content: "Step 1", priority: "high", status: "pending" },
+      ];
+
+      await (provider as any).handleSessionUpdate({
+        sessionId: "test",
+        update: {
+          sessionUpdate: "plan_update",
+          plan: { type: "items", planId: "p1", entries },
+        },
+      });
+
+      const planMsg = messages.find((m) => m.type === "plan");
+      assert.ok(planMsg, "expected a plan message");
+      assert.strictEqual(planMsg.plan.planId, "p1");
+      assert.deepStrictEqual(planMsg.plan.entries, entries);
+    });
+
+    test("plan_update replaces the displayed plan per planId", async () => {
+      const { provider, messages } = createPlanProvider();
+      const first = [{ content: "Old", priority: "high", status: "pending" }];
+      const second = [
+        { content: "New", priority: "medium", status: "in_progress" },
+      ];
+
+      await (provider as any).handleSessionUpdate({
+        sessionId: "test",
+        update: {
+          sessionUpdate: "plan_update",
+          plan: { type: "items", planId: "p1", entries: first },
+        },
+      });
+      await (provider as any).handleSessionUpdate({
+        sessionId: "test",
+        update: {
+          sessionUpdate: "plan_update",
+          plan: { type: "items", planId: "p1", entries: second },
+        },
+      });
+
+      const planMessages = messages.filter((m) => m.type === "plan");
+      assert.strictEqual(planMessages.length, 2);
+      assert.deepStrictEqual(
+        planMessages[planMessages.length - 1].plan.entries,
+        second
+      );
+    });
+
+    test("plan_update markdown form warns and posts no plan message", async () => {
+      const { provider, messages } = createPlanProvider();
+      // In the extension host console.warn is a getter-only accessor, so plain
+      // assignment fails silently; override via defineProperty when possible.
+      const desc = Object.getOwnPropertyDescriptor(console, "warn");
+      const canSpyWarn = Boolean(desc && desc.configurable);
+      const warnings: string[] = [];
+      if (canSpyWarn) {
+        Object.defineProperty(console, "warn", {
+          value: (msg?: unknown) => warnings.push(String(msg)),
+          configurable: true,
+          writable: true,
+        });
+      }
+
+      try {
+        await (provider as any).handleSessionUpdate({
+          sessionId: "test",
+          update: {
+            sessionUpdate: "plan_update",
+            plan: {
+              type: "markdown",
+              planId: "p2",
+              content: "# Plan\n- task",
+            },
+          },
+        });
+      } finally {
+        if (canSpyWarn) {
+          Object.defineProperty(console, "warn", {
+            ...desc,
+            configurable: true,
+          });
+        }
+      }
+
+      assert.strictEqual(messages.filter((m) => m.type === "plan").length, 0);
+      if (canSpyWarn) {
+        assert.strictEqual(warnings.length, 1);
+        assert.ok(warnings[0].includes("not supported yet (TODO)"));
+      }
+    });
+
+    test("plan_update file form warns and posts no plan message", async () => {
+      const { provider, messages } = createPlanProvider();
+      const desc = Object.getOwnPropertyDescriptor(console, "warn");
+      const canSpyWarn = Boolean(desc && desc.configurable);
+      const warnings: string[] = [];
+      if (canSpyWarn) {
+        Object.defineProperty(console, "warn", {
+          value: (msg?: unknown) => warnings.push(String(msg)),
+          configurable: true,
+          writable: true,
+        });
+      }
+
+      try {
+        await (provider as any).handleSessionUpdate({
+          sessionId: "test",
+          update: {
+            sessionUpdate: "plan_update",
+            plan: { type: "file", planId: "p3", uri: "file:///tmp/plan.md" },
+          },
+        });
+      } finally {
+        if (canSpyWarn) {
+          Object.defineProperty(console, "warn", {
+            ...desc,
+            configurable: true,
+          });
+        }
+      }
+
+      assert.strictEqual(messages.filter((m) => m.type === "plan").length, 0);
+      if (canSpyWarn) {
+        assert.strictEqual(warnings.length, 1);
+        assert.ok(warnings[0].includes("not supported yet (TODO)"));
+      }
+    });
+
+    test("plan_removed of the displayed plan posts planComplete", async () => {
+      const { provider, messages } = createPlanProvider();
+      const entries = [
+        { content: "Step 1", priority: "high", status: "pending" },
+      ];
+
+      await (provider as any).handleSessionUpdate({
+        sessionId: "test",
+        update: {
+          sessionUpdate: "plan_update",
+          plan: { type: "items", planId: "p1", entries },
+        },
+      });
+      messages.length = 0;
+      await (provider as any).handleSessionUpdate({
+        sessionId: "test",
+        update: { sessionUpdate: "plan_removed", planId: "p1" },
+      });
+
+      const planComplete = messages.find((m) => m.type === "planComplete");
+      assert.ok(planComplete, "expected a planComplete message");
+      assert.strictEqual(messages.filter((m) => m.type === "plan").length, 0);
+    });
+
+    test("plan_removed falls back to the previous plan", async () => {
+      const { provider, messages } = createPlanProvider();
+      const first = [{ content: "First", priority: "high", status: "pending" }];
+      const second = [
+        { content: "Second", priority: "medium", status: "in_progress" },
+      ];
+
+      await (provider as any).handleSessionUpdate({
+        sessionId: "test",
+        update: {
+          sessionUpdate: "plan_update",
+          plan: { type: "items", planId: "p1", entries: first },
+        },
+      });
+      await (provider as any).handleSessionUpdate({
+        sessionId: "test",
+        update: {
+          sessionUpdate: "plan_update",
+          plan: { type: "items", planId: "p2", entries: second },
+        },
+      });
+      messages.length = 0;
+      await (provider as any).handleSessionUpdate({
+        sessionId: "test",
+        update: { sessionUpdate: "plan_removed", planId: "p2" },
+      });
+
+      const fallback = messages.find((m) => m.type === "plan");
+      assert.ok(fallback, "expected a fallback plan message");
+      assert.strictEqual(fallback.plan.planId, "p1");
+      assert.deepStrictEqual(fallback.plan.entries, first);
+      assert.strictEqual(
+        messages.find((m) => m.type === "planComplete"),
+        undefined
+      );
+    });
+
+    test("plan_removed of an unknown planId posts nothing", async () => {
+      const { provider, messages } = createPlanProvider();
+      const entries = [
+        { content: "Step 1", priority: "high", status: "pending" },
+      ];
+
+      await (provider as any).handleSessionUpdate({
+        sessionId: "test",
+        update: {
+          sessionUpdate: "plan_update",
+          plan: { type: "items", planId: "p1", entries },
+        },
+      });
+      messages.length = 0;
+      await (provider as any).handleSessionUpdate({
+        sessionId: "test",
+        update: { sessionUpdate: "plan_removed", planId: "p-unknown" },
+      });
+
+      assert.strictEqual(messages.filter((m) => m.type === "plan").length, 0);
+      assert.strictEqual(
+        messages.filter((m) => m.type === "planComplete").length,
+        0
+      );
+    });
+  });
+
   suite("Tool Call Updates", () => {
     test("treats a completed tool_call as a complete event", async () => {
       const provider = ChatViewProvider.createForTest(

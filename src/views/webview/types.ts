@@ -258,7 +258,7 @@ export interface ExtensionMessage {
     fsPath: string;
   }>;
   mention?: Mention;
-  plan?: { entries: PlanEntry[] };
+  plan?: { entries: PlanEntry[]; planId?: string | null };
   requestId?: string;
   toolCall?: {
     kind?: string;

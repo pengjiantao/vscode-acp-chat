@@ -440,6 +440,44 @@ suite("Fork Session Frontend Copy", () => {
       !(provider as any).userMessageBuffers.get("forked-session-1")?.buffer
     );
   });
+
+  test("fork inherits plan slots so plan_removed works in the forked session", async () => {
+    const client = createForkClient({ loadSession: false });
+    const { provider, mockView } = setupProvider(client as any);
+
+    (provider as any).plansBySession.set("orig-session", [
+      {
+        planId: "p1",
+        entries: [{ content: "Step 1", priority: "high", status: "pending" }],
+      },
+    ]);
+
+    await provider.forkSession("orig-session");
+    await waitForProviderQueues(provider);
+
+    // The transient clear during fork must not wipe the inherited slots.
+    const forkedSlots = (provider as any).plansBySession.get(
+      "forked-session-1"
+    );
+    assert.ok(forkedSlots, "forked session must inherit plan slots");
+    assert.strictEqual(forkedSlots.length, 1);
+    assert.strictEqual(forkedSlots[0].planId, "p1");
+
+    // plan_removed targeting the inherited slot hides the plan panel.
+    mockView.webview.messages.length = 0;
+    await (provider as any).handleSessionUpdate({
+      sessionId: "forked-session-1",
+      update: { sessionUpdate: "plan_removed", planId: "p1" },
+    });
+    await waitForProviderQueues(provider);
+    const planComplete = mockView.webview.messages.find(
+      (m: any) => m.type === "planComplete"
+    );
+    assert.ok(
+      planComplete,
+      "plan_removed in forked session should post planComplete"
+    );
+  });
 });
 
 // ---------------------------------------------------------------------------

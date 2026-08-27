@@ -3289,6 +3289,30 @@ suite("Webview", () => {
         assert.strictEqual(planEl, null);
       });
 
+      test("plan message with planId displays", () => {
+        controller.handleMessage({
+          type: "plan",
+          plan: { entries: testPlan.entries, planId: "p1" },
+        });
+        const planEl =
+          elements.planContainer.querySelector(".agent-plan-sticky");
+        assert.ok(planEl);
+        const entryCount =
+          elements.planContainer.querySelectorAll(".plan-entry").length;
+        assert.strictEqual(entryCount, 3);
+      });
+
+      test("planComplete with sessionId removes plan", () => {
+        controller.handleMessage({
+          type: "plan",
+          plan: { entries: testPlan.entries, planId: "p1" },
+        });
+        controller.handleMessage({ type: "planComplete", sessionId: "s1" });
+        const planEl =
+          elements.planContainer.querySelector(".agent-plan-sticky");
+        assert.strictEqual(planEl, null);
+      });
+
       test("chatCleared removes plan", () => {
         controller.handleMessage({ type: "plan", plan: testPlan });
         controller.handleMessage({ type: "chatCleared" });

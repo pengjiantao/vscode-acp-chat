@@ -902,6 +902,8 @@ export class ACPClient {
               form: {},
               url: {},
             },
+            // Advertise plan_update / plan_removed support (UNSTABLE capability).
+            plan: {},
           },
           clientInfo: {
             name: "vscode-acp-chat",

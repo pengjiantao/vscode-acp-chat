@@ -32,6 +32,7 @@ import {
   type CreateElicitationRequest,
   type CreateElicitationResponse,
   type CompleteElicitationNotification,
+  type PlanEntry,
 } from "@agentclientprotocol/sdk";
 import type { SessionTab } from "./webview/types";
 
@@ -168,6 +169,12 @@ interface ToolCallState {
   sessionId?: string;
 }
 
+/** A plan tracked per session. `planId: null` marks the legacy snapshot (no id). */
+interface PlanSlot {
+  planId: string | null;
+  entries: PlanEntry[];
+}
+
 export class ChatViewProvider
   implements vscode.WebviewViewProvider, vscode.TextDocumentContentProvider
 {
@@ -194,6 +201,8 @@ export class ChatViewProvider
     { buffer: string; images: string[] }
   >();
   private toolCalls: Map<string, ToolCallState> = new Map();
+  /** Per-session plans by planId; the tail of each array is the currently displayed plan. */
+  private plansBySession = new Map<string, PlanSlot[]>();
 
   private permissionQueue: Array<{
     id: string;
@@ -1039,6 +1048,13 @@ export class ChatViewProvider
         // Ensure the clear is delivered before the copy overwrites the tab
         await this.webviewPostNotifier.waitForIdle();
 
+        // Fork inherits the source session's plan slots (after the transient
+        // state clear above) so plan_removed stays consistent in the new tab.
+        this.plansBySession.set(
+          newSessionId,
+          structuredClone(this.plansBySession.get(originalSessionId) ?? [])
+        );
+
         // Copy the original session data on the frontend instead of asking
         // the agent to replay history via session/load. The copy is
         // synchronous in the webview, so hide the placeholder right after.
@@ -1146,6 +1162,7 @@ export class ChatViewProvider
     this.openSessions.delete(sessionId);
     this.userMessageBuffers.delete(sessionId);
     this.diffManager.deleteSession(sessionId);
+    this.plansBySession.delete(sessionId);
 
     // If the session was never used (newSession === true),
     // remove it from persistence so it does not appear in history. Closing a
@@ -1338,6 +1355,7 @@ export class ChatViewProvider
 
     // 3. Unregister session from agent pool
     this.agentPool.unregisterSession(agentId, sessionId);
+    this.plansBySession.delete(sessionId);
 
     // 4. If the session is open, clean up UI state
     const closingTab = this.openSessions.get(sessionId);
@@ -1429,9 +1447,56 @@ export class ChatViewProvider
    */
   private clearSessionTransientState(sessionId: string): void {
     this.userMessageBuffers.delete(sessionId);
+    this.plansBySession.delete(sessionId);
     for (const [toolCallId, state] of this.toolCalls.entries()) {
       if (state.sessionId === sessionId) {
         this.toolCalls.delete(toolCallId);
+      }
+    }
+  }
+
+  /**
+   * Register or update a plan for a session and move it to the tail of the
+   * slot list, which is the currently displayed plan. A legacy `plan` snapshot
+   * uses `planId: null`.
+   */
+  private setPlanEntries(
+    sessionId: string,
+    planId: string | null,
+    entries: PlanEntry[]
+  ): void {
+    const slots = this.plansBySession.get(sessionId) ?? [];
+    const existing = slots.findIndex((slot) => slot.planId === planId);
+    if (existing >= 0) {
+      slots.splice(existing, 1);
+    }
+    slots.push({ planId, entries });
+    this.plansBySession.set(sessionId, slots);
+  }
+
+  /**
+   * Remove a plan by id. Only when it was the displayed (tail) plan does the
+   * panel change: fall back to the remaining most recent plan, or hide the
+   * panel with a "planComplete" message when none are left.
+   */
+  private removePlan(agentId: string, sessionId: string, planId: string): void {
+    const slots = this.plansBySession.get(sessionId);
+    if (!slots || slots.length === 0) return;
+    const index = slots.findIndex((slot) => slot.planId === planId);
+    if (index < 0) return;
+    slots.splice(index, 1);
+    if (index === slots.length) {
+      if (slots.length > 0) {
+        const fallback = slots[slots.length - 1];
+        this.postMessage({
+          type: "plan",
+          agentId,
+          sessionId,
+          plan: { entries: fallback.entries, planId: fallback.planId },
+        });
+      } else {
+        this.plansBySession.delete(sessionId);
+        this.postMessage({ type: "planComplete", agentId, sessionId });
       }
     }
   }
@@ -1707,12 +1772,36 @@ export class ChatViewProvider
         commands: update.availableCommands,
       });
     } else if (update.sessionUpdate === "plan") {
+      this.setPlanEntries(sessionId, null, update.entries);
       this.postMessage({
         type: "plan",
         agentId,
         sessionId,
         plan: { entries: update.entries },
       });
+    } else if (update.sessionUpdate === "plan_update") {
+      // Only the structured "items" form is rendered; markdown/file forms are
+      // not supported yet (UNSTABLE ACP capability).
+      const planUpdate = update.plan;
+      if (planUpdate.type === "items") {
+        this.setPlanEntries(sessionId, planUpdate.planId, planUpdate.entries);
+        this.postMessage({
+          type: "plan",
+          agentId,
+          sessionId,
+          plan: { entries: planUpdate.entries, planId: planUpdate.planId },
+        });
+      } else if (planUpdate.type === "markdown") {
+        console.warn(
+          `[ACP] plan_update "markdown" content is not supported yet (TODO) [session ${sessionId}]: ${planUpdate.content.slice(0, 200)}`
+        );
+      } else if (planUpdate.type === "file") {
+        console.warn(
+          `[ACP] plan_update "file" content is not supported yet (TODO) [session ${sessionId}]: ${planUpdate.uri}`
+        );
+      }
+    } else if (update.sessionUpdate === "plan_removed") {
+      this.removePlan(agentId, sessionId, update.planId);
     } else if (update.sessionUpdate === "config_option_update") {
       client?.updateSessionMetadataFromConfigOptions(
         update.configOptions,
