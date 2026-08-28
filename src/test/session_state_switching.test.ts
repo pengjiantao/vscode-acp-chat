@@ -127,6 +127,7 @@ suite("Session State Switching Test Suite", () => {
     await controller.handleMessage({
       type: "streamStart",
       sessionId: "session-1",
+      agentId: "claude",
     });
 
     assert.strictEqual(sendBtn.style.display, "none");
@@ -179,6 +180,7 @@ suite("Session State Switching Test Suite", () => {
     await controller.handleMessage({
       type: "streamStart",
       sessionId: "session-1",
+      agentId: "claude",
     });
 
     // 3. Create and switch to session 2
@@ -202,6 +204,7 @@ suite("Session State Switching Test Suite", () => {
       type: "streamEnd",
       stopReason: "end_turn",
       sessionId: "session-1",
+      agentId: "claude",
     });
 
     // Session 2 still idle
@@ -230,6 +233,7 @@ suite("Session State Switching Test Suite", () => {
     await controller.handleMessage({
       type: "userMessage",
       sessionId: "session-1",
+      agentId: "claude",
       text: "Hello from session 1",
     });
 
@@ -237,11 +241,13 @@ suite("Session State Switching Test Suite", () => {
     await controller.handleMessage({
       type: "streamStart",
       sessionId: "session-1",
+      agentId: "claude",
     });
 
     await controller.handleMessage({
       type: "streamChunk",
       sessionId: "session-1",
+      agentId: "claude",
       text: "Chunk 1 before switch. ",
     });
 
@@ -262,18 +268,21 @@ suite("Session State Switching Test Suite", () => {
     await controller.handleMessage({
       type: "thoughtChunk",
       sessionId: "session-1",
+      agentId: "claude",
       text: "Thinking about background answer...",
     });
 
     await controller.handleMessage({
       type: "streamChunk",
       sessionId: "session-1",
+      agentId: "claude",
       text: "Chunk 2 arrived in background! ",
     });
 
     await controller.handleMessage({
       type: "streamChunk",
       sessionId: "session-1",
+      agentId: "claude",
       text: "Chunk 3 completed in background.",
     });
 
@@ -281,12 +290,14 @@ suite("Session State Switching Test Suite", () => {
       type: "streamEnd",
       stopReason: "end_turn",
       sessionId: "session-1",
+      agentId: "claude",
     });
 
     // 6. User sends a message in session 2
     await controller.handleMessage({
       type: "userMessage",
       sessionId: "session-2",
+      agentId: "claude",
       text: "Message in session 2",
     });
 
@@ -387,6 +398,7 @@ suite("Session State Switching Test Suite", () => {
     await controller.handleMessage({
       type: "plan",
       sessionId: "session-p1",
+      agentId: "claude",
       plan: {
         entries: [
           {
@@ -437,6 +449,7 @@ suite("Session State Switching Test Suite", () => {
     await controller.handleMessage({
       type: "contextUsage",
       sessionId: "session-m1",
+      agentId: "claude",
       used: 5000,
       size: 100000,
       cost: { amount: 0.05, currency: "USD" },
@@ -491,6 +504,7 @@ suite("Session State Switching Test Suite", () => {
     await controller.handleMessage({
       type: "plan",
       sessionId: "session-a",
+      agentId: "claude",
       plan: {
         entries: [
           {

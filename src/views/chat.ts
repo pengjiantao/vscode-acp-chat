@@ -288,12 +288,16 @@ export class ChatViewProvider
     client.setOnStateChange((state) => {
       this.postMessage({ type: "connectionState", state, agentId });
       if (state === "disconnected" || state === "error") {
-        this.postMessage({
-          type: "streamEnd",
-          stopReason: "error",
-          agentId,
-          sessionId: this.activeSessionId ?? undefined,
-        });
+        for (const [sid, tab] of this.openSessions.entries()) {
+          if (tab.agentId === agentId) {
+            this.postMessage({
+              type: "streamEnd",
+              stopReason: "error",
+              agentId,
+              sessionId: sid,
+            });
+          }
+        }
       }
     });
 
@@ -932,6 +936,8 @@ export class ChatViewProvider
           type: "sessionCopy",
           sourceSessionId: originalSessionId,
           targetSessionId: newSessionId,
+          agentId,
+          agentName: originalTab.agentName,
         });
         await this.webviewPostNotifier.waitForIdle();
 
@@ -1389,6 +1395,7 @@ export class ChatViewProvider
       if (this.openSessions.has(sessionId)) {
         this.postMessage({
           type: "sessionUpdated",
+          agentId,
           sessionId,
           agentName: sessionTab.agentName,
         });
@@ -1703,14 +1710,25 @@ export class ChatViewProvider
   public flushUserMessageBuffer(sessionId: string): void {
     const entry = this.userMessageBuffers.get(sessionId);
     if (entry && entry.buffer) {
+      const agentId = this.openSessions.get(sessionId)?.agentId;
+      if (!agentId) {
+        console.warn(
+          `[Chat] flushUserMessageBuffer: no agentId for session "${sessionId}", dropping buffered user message`
+        );
+        entry.buffer = "";
+        entry.images = [];
+        return;
+      }
       this.postMessage({
         type: "streamEnd",
         stopReason: "end_turn",
+        agentId,
         sessionId,
       });
       const { text, mentions } = extractMentions(entry.buffer);
       this.postMessage({
         type: "userMessage",
+        agentId,
         sessionId,
         text,
         mentions,

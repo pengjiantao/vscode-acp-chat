@@ -846,14 +846,22 @@ suite("ChatViewProvider", () => {
       const messages: any[] = [];
       (provider as any).postMessage = (msg: any) => messages.push(msg);
 
-      // Set up buffer (activeSessionId is null, so the buffer key is "")
-      (provider as any).userMessageBuffers.set("", {
+      // Set up openSessions with the session so flushUserMessageBuffer can resolve agentId
+      (provider as any).openSessions.set("test-session", {
+        sessionId: "test-session",
+        agentId: "test-agent",
+        agentName: "Test Agent",
+        title: "Test",
+      });
+
+      // Set up buffer keyed by session
+      (provider as any).userMessageBuffers.set("test-session", {
         buffer: "Test question",
         images: [],
       });
 
       // Trigger flush
-      (provider as any).flushUserMessageBuffer("");
+      (provider as any).flushUserMessageBuffer("test-session");
 
       assert.strictEqual(messages.length, 2);
       assert.strictEqual(
@@ -866,6 +874,31 @@ suite("ChatViewProvider", () => {
         "userMessage",
         "userMessage should be sent second"
       );
+    });
+
+    test("flushUserMessageBuffer clears buffer when session is not in openSessions", () => {
+      const provider = ChatViewProvider.createForTest(
+        mockExtensionUri,
+        acpClient as any,
+        memento as any
+      );
+
+      const messages: any[] = [];
+      (provider as any).postMessage = (msg: any) => messages.push(msg);
+
+      // Set up buffer for a session that is NOT in openSessions
+      (provider as any).userMessageBuffers.set("orphan-session", {
+        buffer: "Lost message",
+        images: [],
+      });
+
+      // Trigger flush — should warn and clear buffer, not send messages
+      (provider as any).flushUserMessageBuffer("orphan-session");
+
+      assert.strictEqual(messages.length, 0, "no messages should be sent");
+      const entry = (provider as any).userMessageBuffers.get("orphan-session");
+      assert.strictEqual(entry.buffer, "", "buffer should be cleared");
+      assert.deepStrictEqual(entry.images, [], "images should be cleared");
     });
 
     test("sends streamChunk and thoughtChunk to webview", async () => {

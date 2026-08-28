@@ -372,6 +372,7 @@ suite("TabBarComponent Test Suite", () => {
     const closedMsg: ExtensionMessage = {
       type: "sessionClosed",
       sessionId: "s1",
+      agentId: "gemini",
     };
     ctx.messageRouter
       .getHandlers("sessionClosed")

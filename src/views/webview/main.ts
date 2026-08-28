@@ -197,6 +197,8 @@ export class WebviewController implements MessageHandler {
       } else {
         this.sessionToolbar.updateContextUsage({
           type: "contextUsage",
+          agentId: next.agentId,
+          sessionId,
           used: null,
           size: null,
           cost: null,
@@ -442,6 +444,8 @@ export class WebviewController implements MessageHandler {
           this.auxiliaryPanels.clearDiff();
           this.sessionToolbar.updateContextUsage({
             type: "contextUsage",
+            agentId: this.activeAgentId,
+            sessionId: msg.sessionId,
             used: null,
             size: null,
             cost: null,

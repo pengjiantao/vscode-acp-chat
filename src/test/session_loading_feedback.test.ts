@@ -252,6 +252,7 @@ suite("Session Loading Feedback Test Suite", () => {
     await controller.handleMessage({
       type: "userMessage",
       sessionId: "history-session-789",
+      agentId: "claude-code",
       text: "Hello from the past",
     });
 
@@ -294,6 +295,7 @@ suite("Session Loading Feedback Test Suite", () => {
     await controller.handleMessage({
       type: "sessionLoadFailed",
       sessionId: "pending-err",
+      agentId: "claude-code",
       error: "Agent process failed to start",
     });
 

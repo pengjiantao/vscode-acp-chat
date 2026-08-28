@@ -457,6 +457,14 @@ suite("History Restoration Order Integration", () => {
     const mockView = new MockWebviewView();
     provider.resolveWebviewView(mockView, {} as any, {} as any);
 
+    // Register session in openSessions so flushUserMessageBuffer can resolve agentId
+    (provider as any).openSessions.set("test-session", {
+      sessionId: "test-session",
+      agentId: "test-agent",
+      agentName: "Test Agent",
+      title: "Test",
+    });
+
     // Simulate history loading scenario
     // We need to set isLoadingHistory to true so that user_message_chunk is not ignored
     // (During normal conversation, opencode echoes back user messages which should be ignored)
@@ -558,6 +566,12 @@ suite("History Restoration Order Integration", () => {
 
     const mockView = new MockWebviewView();
     provider.resolveWebviewView(mockView, {} as any, {} as any);
+    (provider as any).openSessions.set("test-session", {
+      sessionId: "test-session",
+      agentId: "test-agent",
+      agentName: "Test Agent",
+      title: "Test",
+    });
     (provider as any).isLoadingHistory = true;
 
     const handler = mockAcpClient.sessionUpdateHandler;

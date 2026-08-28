@@ -1128,8 +1128,10 @@ suite("Webview", () => {
 
     suite("updateStatus", () => {
       test("saves state after update", () => {
+        establishSession(controller);
         controller.handleMessage({
           type: "connectionState",
+          agentId: "test-agent",
           state: "connected",
         });
         const state = mockVsCode.getState<{ isConnected: boolean }>();
@@ -1164,14 +1166,23 @@ suite("Webview", () => {
 
     suite("handleMessage", () => {
       test("handles userMessage", () => {
-        controller.handleMessage({ type: "userMessage", text: "Hello" });
+        establishSession(controller);
+        controller.handleMessage({
+          type: "userMessage",
+          text: "Hello",
+          sessionId: "session-1",
+          agentId: "test-agent",
+        });
         const msgs = elements.messagesEl.querySelectorAll(".message.user");
         assert.strictEqual(msgs.length, 1);
       });
 
       test("handles userMessage with mentions", () => {
+        establishSession(controller);
         controller.handleMessage({
           type: "userMessage",
+          sessionId: "session-1",
+          agentId: "test-agent",
           text: "Check this file __MENTION_0__",
           mentions: [
             {
@@ -1191,9 +1202,12 @@ suite("Webview", () => {
       });
 
       test("handles userMessage with slash commands", () => {
+        establishSession(controller);
         // Set up available commands first
         controller.handleMessage({
           type: "availableCommands",
+          sessionId: "session-1",
+          agentId: "test-agent",
           commands: [
             { name: "explain", description: "Explain the code" },
             { name: "fix", description: "Fix the bug" },
@@ -1202,6 +1216,8 @@ suite("Webview", () => {
 
         controller.handleMessage({
           type: "userMessage",
+          sessionId: "session-1",
+          agentId: "test-agent",
           text: "/explain this code",
         });
 
@@ -1227,8 +1243,11 @@ suite("Webview", () => {
       });
 
       test("handles userMessage with image mentions", () => {
+        establishSession(controller);
         controller.handleMessage({
           type: "userMessage",
+          sessionId: "session-1",
+          agentId: "test-agent",
           text: "Look at this image __MENTION_0__",
           mentions: [
             {
@@ -1265,16 +1284,21 @@ suite("Webview", () => {
       });
 
       test("handles connectionState", () => {
+        establishSession(controller);
         controller.handleMessage({
           type: "connectionState",
+          agentId: "test-agent",
           state: "connected",
         });
         assert.strictEqual(controller.getIsConnected(), true);
       });
 
       test("handles error", () => {
+        establishSession(controller);
         controller.handleMessage({
           type: "error",
+          sessionId: "session-1",
+          agentId: "test-agent",
           text: "Something went wrong",
         });
         const msgs = elements.messagesEl.querySelectorAll(".message.error");
@@ -1282,8 +1306,11 @@ suite("Webview", () => {
       });
 
       test("handles sessionMetadata with modes", () => {
+        establishSession(controller);
         controller.handleMessage({
           type: "sessionMetadata",
+          sessionId: "session-1",
+          agentId: "test-agent",
           modes: {
             availableModes: [
               { id: "code", name: "Code" },
@@ -1312,8 +1339,11 @@ suite("Webview", () => {
         }
 
         test("first valid payload reveals ring and applies usage-low tier", () => {
+          establishSession(controller);
           controller.handleMessage({
             type: "contextUsage",
+            sessionId: "session-1",
+            agentId: "test-agent",
             used: 100,
             size: 1000,
             cost: null,
@@ -1334,6 +1364,7 @@ suite("Webview", () => {
         });
 
         test("applies correct tier at each threshold", () => {
+          establishSession(controller);
           const cases: Array<{ ratio: number; tier: string }> = [
             { ratio: 0.59, tier: "usage-low" },
             { ratio: 0.6, tier: "usage-medium" },
@@ -1347,6 +1378,8 @@ suite("Webview", () => {
             const used = Math.round(c.ratio * 1000);
             controller.handleMessage({
               type: "contextUsage",
+              sessionId: "session-1",
+              agentId: "test-agent",
               used,
               size: 1000,
               cost: null,
@@ -1360,8 +1393,11 @@ suite("Webview", () => {
         });
 
         test("null payload hides the ring", () => {
+          establishSession(controller);
           controller.handleMessage({
             type: "contextUsage",
+            sessionId: "session-1",
+            agentId: "test-agent",
             used: 500,
             size: 1000,
             cost: null,
@@ -1372,6 +1408,8 @@ suite("Webview", () => {
           );
           controller.handleMessage({
             type: "contextUsage",
+            sessionId: "session-1",
+            agentId: "test-agent",
             used: null,
             size: null,
             cost: null,
@@ -1387,8 +1425,11 @@ suite("Webview", () => {
         });
 
         test("includes cost in tooltip when present", () => {
+          establishSession(controller);
           controller.handleMessage({
             type: "contextUsage",
+            sessionId: "session-1",
+            agentId: "test-agent",
             used: 1000,
             size: 10000,
             cost: { amount: 0.0012, currency: "USD" },
@@ -1398,8 +1439,11 @@ suite("Webview", () => {
         });
 
         test("strokeDasharray is clamped to 100% for overage", () => {
+          establishSession(controller);
           controller.handleMessage({
             type: "contextUsage",
+            sessionId: "session-1",
+            agentId: "test-agent",
             used: 2000,
             size: 1000,
             cost: null,
@@ -1412,9 +1456,12 @@ suite("Webview", () => {
       });
 
       test("handles chatCleared", () => {
+        establishSession(controller);
         // Set up some state that should persist
         controller.handleMessage({
           type: "sessionMetadata",
+          sessionId: "session-1",
+          agentId: "test-agent",
           modes: {
             availableModes: [{ id: "code", name: "Code" }],
             currentModeId: "code",
@@ -1423,6 +1470,8 @@ suite("Webview", () => {
         });
         controller.handleMessage({
           type: "availableCommands",
+          sessionId: "session-1",
+          agentId: "test-agent",
           commands: [{ name: "help", description: "Show help" }],
         });
 
@@ -1440,8 +1489,11 @@ suite("Webview", () => {
       });
 
       test("handles toolCallStart", () => {
+        establishSession(controller);
         controller.handleMessage({
           type: "toolCallStart",
+          sessionId: "session-1",
+          agentId: "test-agent",
           toolCallId: "tool-1",
           name: "bash",
         });
@@ -1451,13 +1503,18 @@ suite("Webview", () => {
       });
 
       test("handles toolCallComplete", () => {
+        establishSession(controller);
         controller.handleMessage({
           type: "toolCallStart",
+          sessionId: "session-1",
+          agentId: "test-agent",
           toolCallId: "tool-1",
           name: "bash",
         });
         controller.handleMessage({
           type: "toolCallComplete",
+          sessionId: "session-1",
+          agentId: "test-agent",
           toolCallId: "tool-1",
           status: "completed",
           rawInput: { command: "ls -la" },
@@ -1469,9 +1526,12 @@ suite("Webview", () => {
       });
 
       test("handles toolCallComplete and uses cached title if missing in message", () => {
+        establishSession(controller);
         // Start tool call with a name and kind
         controller.handleMessage({
           type: "toolCallStart",
+          sessionId: "session-1",
+          agentId: "test-agent",
           toolCallId: "tool-cache-test",
           name: "Original Descriptive Name",
           kind: "execute",
@@ -1480,6 +1540,8 @@ suite("Webview", () => {
         // Complete tool call WITHOUT title (common in incremental updates)
         controller.handleMessage({
           type: "toolCallComplete",
+          sessionId: "session-1",
+          agentId: "test-agent",
           toolCallId: "tool-cache-test",
           status: "completed",
           rawInput: { command: "ls -la" },
@@ -1494,9 +1556,16 @@ suite("Webview", () => {
       });
 
       test("streamEnd clears stale running tool indicators", () => {
-        controller.handleMessage({ type: "streamStart" });
+        establishSession(controller);
+        controller.handleMessage({
+          type: "streamStart",
+          sessionId: "session-1",
+          agentId: "test-agent",
+        });
         controller.handleMessage({
           type: "toolCallStart",
+          sessionId: "session-1",
+          agentId: "test-agent",
           toolCallId: "tool-stale-running",
           name: "Editing files",
           kind: "edit",
@@ -1507,7 +1576,12 @@ suite("Webview", () => {
           "running"
         );
 
-        controller.handleMessage({ type: "streamEnd", stopReason: "end_turn" });
+        controller.handleMessage({
+          type: "streamEnd",
+          stopReason: "end_turn",
+          sessionId: "session-1",
+          agentId: "test-agent",
+        });
 
         const tools = controller.getTools();
         assert.strictEqual(tools["tool-stale-running"].status, "completed");
@@ -1518,23 +1592,34 @@ suite("Webview", () => {
       });
 
       test("keeps multiple concurrent tool blocks expanded while running", () => {
-        controller.handleMessage({ type: "streamStart" });
+        establishSession(controller);
+        controller.handleMessage({
+          type: "streamStart",
+          sessionId: "session-1",
+          agentId: "test-agent",
+        });
 
         // Start multiple tool calls concurrently
         controller.handleMessage({
           type: "toolCallStart",
+          sessionId: "session-1",
+          agentId: "test-agent",
           toolCallId: "tool-1",
           name: "Read file",
           kind: "read",
         });
         controller.handleMessage({
           type: "toolCallStart",
+          sessionId: "session-1",
+          agentId: "test-agent",
           toolCallId: "tool-2",
           name: "Search files",
           kind: "search",
         });
         controller.handleMessage({
           type: "toolCallStart",
+          sessionId: "session-1",
+          agentId: "test-agent",
           toolCallId: "tool-3",
           name: "Run command",
           kind: "execute",
@@ -1571,11 +1656,18 @@ suite("Webview", () => {
       });
 
       test("explicit in_progress status keeps tool block expanded", () => {
-        controller.handleMessage({ type: "streamStart" });
+        establishSession(controller);
+        controller.handleMessage({
+          type: "streamStart",
+          sessionId: "session-1",
+          agentId: "test-agent",
+        });
 
         // Start a tool and explicitly set in_progress status
         controller.handleMessage({
           type: "toolCallStart",
+          sessionId: "session-1",
+          agentId: "test-agent",
           toolCallId: "tool-in-progress-1",
           name: "Read file",
           kind: "read",
@@ -1584,6 +1676,8 @@ suite("Webview", () => {
         // Start another tool to trigger finalizeActiveBlocksExcept
         controller.handleMessage({
           type: "toolCallStart",
+          sessionId: "session-1",
+          agentId: "test-agent",
           toolCallId: "tool-in-progress-2",
           name: "Search",
           kind: "search",
@@ -1605,11 +1699,18 @@ suite("Webview", () => {
       });
 
       test("completed non-special tool blocks are closed after completion", () => {
-        controller.handleMessage({ type: "streamStart" });
+        establishSession(controller);
+        controller.handleMessage({
+          type: "streamStart",
+          sessionId: "session-1",
+          agentId: "test-agent",
+        });
 
         // Start a read tool (non-special type)
         controller.handleMessage({
           type: "toolCallStart",
+          sessionId: "session-1",
+          agentId: "test-agent",
           toolCallId: "tool-read-1",
           name: "Read file",
           kind: "read",
@@ -1626,6 +1727,8 @@ suite("Webview", () => {
         // Complete the tool
         controller.handleMessage({
           type: "toolCallComplete",
+          sessionId: "session-1",
+          agentId: "test-agent",
           toolCallId: "tool-read-1",
           status: "completed",
           rawOutput: { output: "file content" },
@@ -1641,17 +1744,26 @@ suite("Webview", () => {
       });
 
       test("completed edit/write/execute tool blocks stay expanded", () => {
-        controller.handleMessage({ type: "streamStart" });
+        establishSession(controller);
+        controller.handleMessage({
+          type: "streamStart",
+          sessionId: "session-1",
+          agentId: "test-agent",
+        });
 
         // Start and complete an edit tool
         controller.handleMessage({
           type: "toolCallStart",
+          sessionId: "session-1",
+          agentId: "test-agent",
           toolCallId: "tool-edit-1",
           name: "Edit file",
           kind: "edit",
         });
         controller.handleMessage({
           type: "toolCallComplete",
+          sessionId: "session-1",
+          agentId: "test-agent",
           toolCallId: "tool-edit-1",
           status: "completed",
         });
@@ -1659,12 +1771,16 @@ suite("Webview", () => {
         // Start and complete a write tool
         controller.handleMessage({
           type: "toolCallStart",
+          sessionId: "session-1",
+          agentId: "test-agent",
           toolCallId: "tool-write-1",
           name: "Write file",
           kind: "write",
         });
         controller.handleMessage({
           type: "toolCallComplete",
+          sessionId: "session-1",
+          agentId: "test-agent",
           toolCallId: "tool-write-1",
           status: "completed",
         });
@@ -1672,12 +1788,16 @@ suite("Webview", () => {
         // Start and complete an execute tool
         controller.handleMessage({
           type: "toolCallStart",
+          sessionId: "session-1",
+          agentId: "test-agent",
           toolCallId: "tool-exec-1",
           name: "Run command",
           kind: "execute",
         });
         controller.handleMessage({
           type: "toolCallComplete",
+          sessionId: "session-1",
+          agentId: "test-agent",
           toolCallId: "tool-exec-1",
           status: "completed",
         });
@@ -1703,17 +1823,26 @@ suite("Webview", () => {
       });
 
       test("failed tool blocks stay expanded regardless of type", () => {
-        controller.handleMessage({ type: "streamStart" });
+        establishSession(controller);
+        controller.handleMessage({
+          type: "streamStart",
+          sessionId: "session-1",
+          agentId: "test-agent",
+        });
 
         // Start and fail a read tool
         controller.handleMessage({
           type: "toolCallStart",
+          sessionId: "session-1",
+          agentId: "test-agent",
           toolCallId: "tool-fail-1",
           name: "Read file",
           kind: "read",
         });
         controller.handleMessage({
           type: "toolCallComplete",
+          sessionId: "session-1",
+          agentId: "test-agent",
           toolCallId: "tool-fail-1",
           status: "failed",
           rawOutput: { output: "Error: file not found" },
@@ -1733,9 +1862,24 @@ suite("Webview", () => {
       });
 
       test("handles streaming", () => {
-        controller.handleMessage({ type: "streamStart" });
-        controller.handleMessage({ type: "streamChunk", text: "Hello " });
-        controller.handleMessage({ type: "streamChunk", text: "World" });
+        establishSession(controller);
+        controller.handleMessage({
+          type: "streamStart",
+          sessionId: "session-1",
+          agentId: "test-agent",
+        });
+        controller.handleMessage({
+          type: "streamChunk",
+          text: "Hello ",
+          sessionId: "session-1",
+          agentId: "test-agent",
+        });
+        controller.handleMessage({
+          type: "streamChunk",
+          text: "World",
+          sessionId: "session-1",
+          agentId: "test-agent",
+        });
 
         const msgs = elements.messagesEl.querySelectorAll(".message.assistant");
         assert.strictEqual(msgs.length, 1);
@@ -1743,11 +1887,31 @@ suite("Webview", () => {
       });
 
       test("coalesces stream chunks into a single render per frame", () => {
+        establishSession(controller);
         const { frames, runAllFrames } = installAnimationFrameQueue();
-        controller.handleMessage({ type: "streamStart" });
-        controller.handleMessage({ type: "streamChunk", text: "a" });
-        controller.handleMessage({ type: "streamChunk", text: "b" });
-        controller.handleMessage({ type: "streamChunk", text: "c" });
+        controller.handleMessage({
+          type: "streamStart",
+          sessionId: "session-1",
+          agentId: "test-agent",
+        });
+        controller.handleMessage({
+          type: "streamChunk",
+          text: "a",
+          sessionId: "session-1",
+          agentId: "test-agent",
+        });
+        controller.handleMessage({
+          type: "streamChunk",
+          text: "b",
+          sessionId: "session-1",
+          agentId: "test-agent",
+        });
+        controller.handleMessage({
+          type: "streamChunk",
+          text: "c",
+          sessionId: "session-1",
+          agentId: "test-agent",
+        });
 
         assert.ok(frames.length >= 1, "a render frame should be scheduled");
         const block = elements.messagesEl.querySelectorAll(
@@ -1770,21 +1934,34 @@ suite("Webview", () => {
       });
 
       test("merges text chunks from different sources into one block", () => {
-        controller.handleMessage({ type: "streamStart" });
+        establishSession(controller);
+        controller.handleMessage({
+          type: "streamStart",
+          sessionId: "session-1",
+          agentId: "test-agent",
+        });
         controller.handleMessage({
           type: "streamChunk",
+          sessionId: "session-1",
+          agentId: "test-agent",
           text: "Alpha ",
         });
         controller.handleMessage({
           type: "streamChunk",
+          sessionId: "session-1",
+          agentId: "test-agent",
           text: "Beta ",
         });
         controller.handleMessage({
           type: "streamChunk",
+          sessionId: "session-1",
+          agentId: "test-agent",
           text: "one",
         });
         controller.handleMessage({
           type: "streamChunk",
+          sessionId: "session-1",
+          agentId: "test-agent",
           text: "two",
         });
 
@@ -1797,21 +1974,34 @@ suite("Webview", () => {
       });
 
       test("closes thought when text starts regardless of source", () => {
-        controller.handleMessage({ type: "streamStart" });
+        establishSession(controller);
+        controller.handleMessage({
+          type: "streamStart",
+          sessionId: "session-1",
+          agentId: "test-agent",
+        });
         controller.handleMessage({
           type: "thoughtChunk",
+          sessionId: "session-1",
+          agentId: "test-agent",
           text: "Planning ",
         });
         controller.handleMessage({
           type: "thoughtChunk",
+          sessionId: "session-1",
+          agentId: "test-agent",
           text: "Checking ",
         });
         controller.handleMessage({
           type: "thoughtChunk",
+          sessionId: "session-1",
+          agentId: "test-agent",
           text: "layout",
         });
         controller.handleMessage({
           type: "streamChunk",
+          sessionId: "session-1",
+          agentId: "test-agent",
           text: "Answer",
         });
 
@@ -1825,13 +2015,22 @@ suite("Webview", () => {
       });
 
       test("closes legacy thought when a new tool starts", () => {
-        controller.handleMessage({ type: "streamStart" });
+        establishSession(controller);
+        controller.handleMessage({
+          type: "streamStart",
+          sessionId: "session-1",
+          agentId: "test-agent",
+        });
         controller.handleMessage({
           type: "thoughtChunk",
+          sessionId: "session-1",
+          agentId: "test-agent",
           text: "Checking before running a command.",
         });
         controller.handleMessage({
           type: "toolCallStart",
+          sessionId: "session-1",
+          agentId: "test-agent",
           toolCallId: "legacy-tool",
           name: "Read file",
         });
@@ -1846,27 +2045,45 @@ suite("Webview", () => {
       });
 
       test("keeps legacy thought active when an existing tool update arrives", () => {
-        controller.handleMessage({ type: "streamStart" });
+        establishSession(controller);
+        controller.handleMessage({
+          type: "streamStart",
+          sessionId: "session-1",
+          agentId: "test-agent",
+        });
         controller.handleMessage({
           type: "toolCallStart",
+          sessionId: "session-1",
+          agentId: "test-agent",
           toolCallId: "legacy-tool",
           name: "Read file",
         });
         controller.handleMessage({
           type: "thoughtChunk",
+          sessionId: "session-1",
+          agentId: "test-agent",
           text: "Checking the file ",
         });
         controller.handleMessage({
           type: "toolCallComplete",
+          sessionId: "session-1",
+          agentId: "test-agent",
           toolCallId: "legacy-tool",
           status: "completed",
           rawOutput: { output: "done" },
         });
         controller.handleMessage({
           type: "thoughtChunk",
+          sessionId: "session-1",
+          agentId: "test-agent",
           text: "before continuing.",
         });
-        controller.handleMessage({ type: "streamEnd", stopReason: "end_turn" });
+        controller.handleMessage({
+          type: "streamEnd",
+          stopReason: "end_turn",
+          sessionId: "session-1",
+          agentId: "test-agent",
+        });
 
         const thoughts = elements.messagesEl.querySelectorAll(".agent-thought");
         assert.strictEqual(thoughts.length, 1);
@@ -1882,24 +2099,37 @@ suite("Webview", () => {
       });
 
       test("keeps legacy text active when an existing tool update arrives", () => {
-        controller.handleMessage({ type: "streamStart" });
+        establishSession(controller);
+        controller.handleMessage({
+          type: "streamStart",
+          sessionId: "session-1",
+          agentId: "test-agent",
+        });
         controller.handleMessage({
           type: "toolCallStart",
+          sessionId: "session-1",
+          agentId: "test-agent",
           toolCallId: "legacy-tool",
           name: "Read file",
         });
         controller.handleMessage({
           type: "streamChunk",
+          sessionId: "session-1",
+          agentId: "test-agent",
           text: "Final ",
         });
         controller.handleMessage({
           type: "toolCallComplete",
+          sessionId: "session-1",
+          agentId: "test-agent",
           toolCallId: "legacy-tool",
           status: "completed",
           rawOutput: { output: "done" },
         });
         controller.handleMessage({
           type: "streamChunk",
+          sessionId: "session-1",
+          agentId: "test-agent",
           text: "answer",
         });
 
@@ -1913,14 +2143,29 @@ suite("Webview", () => {
 
       test("coalesces automatic bottom scrolling before settling over frames", () => {
         const { runAllFrames } = installAnimationFrameQueue();
+        establishSession(controller);
         Object.defineProperty(elements.messagesEl, "scrollHeight", {
           configurable: true,
           value: 600,
         });
 
-        controller.handleMessage({ type: "streamStart" });
-        controller.handleMessage({ type: "streamChunk", text: "Hello " });
-        controller.handleMessage({ type: "streamChunk", text: "World" });
+        controller.handleMessage({
+          type: "streamStart",
+          sessionId: "session-1",
+          agentId: "test-agent",
+        });
+        controller.handleMessage({
+          type: "streamChunk",
+          text: "Hello ",
+          sessionId: "session-1",
+          agentId: "test-agent",
+        });
+        controller.handleMessage({
+          type: "streamChunk",
+          text: "World",
+          sessionId: "session-1",
+          agentId: "test-agent",
+        });
 
         assert.notStrictEqual(elements.messagesEl.scrollTop, 600);
 
@@ -1955,6 +2200,7 @@ suite("Webview", () => {
 
       test("keeps bottom pin when content growth fires scroll before the next frame", () => {
         const { runAllFrames } = installAnimationFrameQueue();
+        establishSession(controller);
         let scrollHeight = 1000;
         let scrollTop = 800;
         const clientHeight = 200;
@@ -1978,7 +2224,12 @@ suite("Webview", () => {
         elements.messagesEl.dispatchEvent(new window.Event("scroll"));
 
         scrollHeight = 2400;
-        controller.handleMessage({ type: "streamChunk", text: "Large output" });
+        controller.handleMessage({
+          type: "streamChunk",
+          text: "Large output",
+          sessionId: "session-1",
+          agentId: "test-agent",
+        });
 
         elements.messagesEl.dispatchEvent(new window.Event("scroll"));
         runAllFrames();
@@ -1987,6 +2238,7 @@ suite("Webview", () => {
       });
 
       test("does not auto-scroll after the user wheels up from the bottom", () => {
+        establishSession(controller);
         const { runAllFrames } = installAnimationFrameQueue();
         let scrollHeight = 1000;
         let scrollTop = 800;
@@ -2016,13 +2268,19 @@ suite("Webview", () => {
         elements.messagesEl.dispatchEvent(new window.Event("scroll"));
 
         scrollHeight = 2400;
-        controller.handleMessage({ type: "streamChunk", text: "More output" });
+        controller.handleMessage({
+          type: "streamChunk",
+          text: "More output",
+          sessionId: "session-1",
+          agentId: "test-agent",
+        });
         runAllFrames();
 
         assert.strictEqual(scrollTop, 500);
       });
 
       test("does not auto-scroll after a pointer drag scrolls away from the bottom", () => {
+        establishSession(controller);
         const { runAllFrames } = installAnimationFrameQueue();
         let scrollHeight = 1000;
         let scrollTop = 800;
@@ -2053,13 +2311,19 @@ suite("Webview", () => {
         window.dispatchEvent(new window.Event("pointerup"));
 
         scrollHeight = 2400;
-        controller.handleMessage({ type: "streamChunk", text: "More output" });
+        controller.handleMessage({
+          type: "streamChunk",
+          text: "More output",
+          sessionId: "session-1",
+          agentId: "test-agent",
+        });
         runAllFrames();
 
         assert.strictEqual(scrollTop, 500);
       });
 
       test("does not auto-scroll after a touch gesture scrolls away from the bottom", () => {
+        establishSession(controller);
         const { runAllFrames } = installAnimationFrameQueue();
         let scrollHeight = 1000;
         let scrollTop = 800;
@@ -2093,7 +2357,12 @@ suite("Webview", () => {
         window.dispatchEvent(new window.Event("touchend"));
 
         scrollHeight = 2400;
-        controller.handleMessage({ type: "streamChunk", text: "More output" });
+        controller.handleMessage({
+          type: "streamChunk",
+          text: "More output",
+          sessionId: "session-1",
+          agentId: "test-agent",
+        });
         runAllFrames();
 
         assert.strictEqual(scrollTop, 500);
@@ -2137,6 +2406,7 @@ suite("Webview", () => {
 
       test("ignores wheel intent from nested scrollable message content", () => {
         const { runAllFrames } = installAnimationFrameQueue();
+        establishSession(controller);
         let scrollHeight = 1000;
         let scrollTop = 800;
         const clientHeight = 200;
@@ -2166,7 +2436,12 @@ suite("Webview", () => {
         );
 
         scrollHeight = 2400;
-        controller.handleMessage({ type: "streamChunk", text: "More output" });
+        controller.handleMessage({
+          type: "streamChunk",
+          text: "More output",
+          sessionId: "session-1",
+          agentId: "test-agent",
+        });
         elements.messagesEl.dispatchEvent(new window.Event("scroll"));
         runAllFrames();
 
@@ -2175,6 +2450,7 @@ suite("Webview", () => {
 
       test("ignores wheel intent from nested thought content", () => {
         const { runAllFrames } = installAnimationFrameQueue();
+        establishSession(controller);
         let scrollHeight = 1000;
         let scrollTop = 800;
         const clientHeight = 200;
@@ -2204,7 +2480,12 @@ suite("Webview", () => {
         );
 
         scrollHeight = 2400;
-        controller.handleMessage({ type: "streamChunk", text: "More output" });
+        controller.handleMessage({
+          type: "streamChunk",
+          text: "More output",
+          sessionId: "session-1",
+          agentId: "test-agent",
+        });
         elements.messagesEl.dispatchEvent(new window.Event("scroll"));
         runAllFrames();
 
@@ -2212,10 +2493,22 @@ suite("Webview", () => {
       });
 
       test("handles streamEnd with HTML", () => {
-        controller.handleMessage({ type: "streamStart" });
-        controller.handleMessage({ type: "streamChunk", text: "**bold**" });
+        establishSession(controller);
+        controller.handleMessage({
+          type: "streamStart",
+          sessionId: "session-1",
+          agentId: "test-agent",
+        });
+        controller.handleMessage({
+          type: "streamChunk",
+          text: "**bold**",
+          sessionId: "session-1",
+          agentId: "test-agent",
+        });
         controller.handleMessage({
           type: "streamEnd",
+          sessionId: "session-1",
+          agentId: "test-agent",
           stopReason: "end_turn",
         });
 
@@ -2235,9 +2528,24 @@ suite("Webview", () => {
       }
 
       test("does not render action buttons after streamEnd", () => {
-        controller.handleMessage({ type: "streamStart" });
-        controller.handleMessage({ type: "streamChunk", text: "Final output" });
-        controller.handleMessage({ type: "streamEnd", stopReason: "end_turn" });
+        establishSession(controller);
+        controller.handleMessage({
+          type: "streamStart",
+          sessionId: "session-1",
+          agentId: "test-agent",
+        });
+        controller.handleMessage({
+          type: "streamChunk",
+          text: "Final output",
+          sessionId: "session-1",
+          agentId: "test-agent",
+        });
+        controller.handleMessage({
+          type: "streamEnd",
+          stopReason: "end_turn",
+          sessionId: "session-1",
+          agentId: "test-agent",
+        });
 
         const assistantMsg =
           elements.messagesEl.querySelector(".message.assistant");
@@ -2254,9 +2562,24 @@ suite("Webview", () => {
       });
 
       test("double-clicking a text block focuses it and shows floating actions", () => {
-        controller.handleMessage({ type: "streamStart" });
-        controller.handleMessage({ type: "streamChunk", text: "Final output" });
-        controller.handleMessage({ type: "streamEnd", stopReason: "end_turn" });
+        establishSession(controller);
+        controller.handleMessage({
+          type: "streamStart",
+          sessionId: "session-1",
+          agentId: "test-agent",
+        });
+        controller.handleMessage({
+          type: "streamChunk",
+          text: "Final output",
+          sessionId: "session-1",
+          agentId: "test-agent",
+        });
+        controller.handleMessage({
+          type: "streamEnd",
+          stopReason: "end_turn",
+          sessionId: "session-1",
+          agentId: "test-agent",
+        });
 
         const block = elements.messagesEl.querySelector(
           ".block-text"
@@ -2295,9 +2618,24 @@ suite("Webview", () => {
       });
 
       test("clicking outside dismisses the focused block", () => {
-        controller.handleMessage({ type: "streamStart" });
-        controller.handleMessage({ type: "streamChunk", text: "Text" });
-        controller.handleMessage({ type: "streamEnd", stopReason: "end_turn" });
+        establishSession(controller);
+        controller.handleMessage({
+          type: "streamStart",
+          sessionId: "session-1",
+          agentId: "test-agent",
+        });
+        controller.handleMessage({
+          type: "streamChunk",
+          text: "Text",
+          sessionId: "session-1",
+          agentId: "test-agent",
+        });
+        controller.handleMessage({
+          type: "streamEnd",
+          stopReason: "end_turn",
+          sessionId: "session-1",
+          agentId: "test-agent",
+        });
 
         const block = elements.messagesEl.querySelector(
           ".block-text"
@@ -2320,9 +2658,24 @@ suite("Webview", () => {
       });
 
       test("clicking outside the messages container dismisses the focused block", () => {
-        controller.handleMessage({ type: "streamStart" });
-        controller.handleMessage({ type: "streamChunk", text: "Text" });
-        controller.handleMessage({ type: "streamEnd", stopReason: "end_turn" });
+        establishSession(controller);
+        controller.handleMessage({
+          type: "streamStart",
+          sessionId: "session-1",
+          agentId: "test-agent",
+        });
+        controller.handleMessage({
+          type: "streamChunk",
+          text: "Text",
+          sessionId: "session-1",
+          agentId: "test-agent",
+        });
+        controller.handleMessage({
+          type: "streamEnd",
+          stopReason: "end_turn",
+          sessionId: "session-1",
+          agentId: "test-agent",
+        });
 
         const block = elements.messagesEl.querySelector(
           ".block-text"
@@ -2346,9 +2699,24 @@ suite("Webview", () => {
       });
 
       test("keyboard Enter on a focused message reveals the actions", () => {
-        controller.handleMessage({ type: "streamStart" });
-        controller.handleMessage({ type: "streamChunk", text: "Output" });
-        controller.handleMessage({ type: "streamEnd", stopReason: "end_turn" });
+        establishSession(controller);
+        controller.handleMessage({
+          type: "streamStart",
+          sessionId: "session-1",
+          agentId: "test-agent",
+        });
+        controller.handleMessage({
+          type: "streamChunk",
+          text: "Output",
+          sessionId: "session-1",
+          agentId: "test-agent",
+        });
+        controller.handleMessage({
+          type: "streamEnd",
+          stopReason: "end_turn",
+          sessionId: "session-1",
+          agentId: "test-agent",
+        });
 
         const messageEl = elements.messagesEl.querySelector(
           ".message.assistant"
@@ -2375,12 +2743,24 @@ suite("Webview", () => {
       });
 
       test("double-clicking a link does not focus the block", () => {
-        controller.handleMessage({ type: "streamStart" });
+        establishSession(controller);
+        controller.handleMessage({
+          type: "streamStart",
+          sessionId: "session-1",
+          agentId: "test-agent",
+        });
         controller.handleMessage({
           type: "streamChunk",
+          sessionId: "session-1",
+          agentId: "test-agent",
           text: "See [file](file:///x)",
         });
-        controller.handleMessage({ type: "streamEnd", stopReason: "end_turn" });
+        controller.handleMessage({
+          type: "streamEnd",
+          stopReason: "end_turn",
+          sessionId: "session-1",
+          agentId: "test-agent",
+        });
 
         const link = elements.messagesEl.querySelector(
           "a[href^='file://']"
@@ -2401,12 +2781,41 @@ suite("Webview", () => {
       });
 
       test("double-clicking a second block moves the focus", () => {
-        controller.handleMessage({ type: "streamStart" });
-        controller.handleMessage({ type: "streamChunk", text: "Alpha" });
-        controller.handleMessage({ type: "streamEnd", stopReason: "end_turn" });
-        controller.handleMessage({ type: "streamStart" });
-        controller.handleMessage({ type: "streamChunk", text: "Beta" });
-        controller.handleMessage({ type: "streamEnd", stopReason: "end_turn" });
+        establishSession(controller);
+        controller.handleMessage({
+          type: "streamStart",
+          sessionId: "session-1",
+          agentId: "test-agent",
+        });
+        controller.handleMessage({
+          type: "streamChunk",
+          text: "Alpha",
+          sessionId: "session-1",
+          agentId: "test-agent",
+        });
+        controller.handleMessage({
+          type: "streamEnd",
+          stopReason: "end_turn",
+          sessionId: "session-1",
+          agentId: "test-agent",
+        });
+        controller.handleMessage({
+          type: "streamStart",
+          sessionId: "session-1",
+          agentId: "test-agent",
+        });
+        controller.handleMessage({
+          type: "streamChunk",
+          text: "Beta",
+          sessionId: "session-1",
+          agentId: "test-agent",
+        });
+        controller.handleMessage({
+          type: "streamEnd",
+          stopReason: "end_turn",
+          sessionId: "session-1",
+          agentId: "test-agent",
+        });
 
         const blocks = elements.messagesEl.querySelectorAll(".block-text");
         assert.strictEqual(blocks.length, 2);
@@ -2425,9 +2834,24 @@ suite("Webview", () => {
       });
 
       test("a new turn dismisses a focused block", () => {
-        controller.handleMessage({ type: "streamStart" });
-        controller.handleMessage({ type: "streamChunk", text: "Alpha" });
-        controller.handleMessage({ type: "streamEnd", stopReason: "end_turn" });
+        establishSession(controller);
+        controller.handleMessage({
+          type: "streamStart",
+          sessionId: "session-1",
+          agentId: "test-agent",
+        });
+        controller.handleMessage({
+          type: "streamChunk",
+          text: "Alpha",
+          sessionId: "session-1",
+          agentId: "test-agent",
+        });
+        controller.handleMessage({
+          type: "streamEnd",
+          stopReason: "end_turn",
+          sessionId: "session-1",
+          agentId: "test-agent",
+        });
 
         const block = elements.messagesEl.querySelector(
           ".block-text"
@@ -2435,7 +2859,12 @@ suite("Webview", () => {
         dispatchDoubleClick(block);
         assert.ok(block.classList.contains("focused"));
 
-        controller.handleMessage({ type: "userMessage", text: "next" });
+        controller.handleMessage({
+          type: "userMessage",
+          text: "next",
+          sessionId: "session-1",
+          agentId: "test-agent",
+        });
 
         assert.ok(
           !block.classList.contains("focused"),
@@ -2445,26 +2874,44 @@ suite("Webview", () => {
       });
 
       test("Copy to input action uses the focused block text", async () => {
-        controller.handleMessage({ type: "streamStart" });
+        establishSession(controller);
+        controller.handleMessage({
+          type: "streamStart",
+          sessionId: "session-1",
+          agentId: "test-agent",
+        });
         controller.handleMessage({
           type: "streamChunk",
+          sessionId: "session-1",
+          agentId: "test-agent",
           text: "Internal state",
         });
         controller.handleMessage({
           type: "toolCallStart",
+          sessionId: "session-1",
+          agentId: "test-agent",
           toolCallId: "t2",
           name: "ls",
         });
         controller.handleMessage({
           type: "toolCallComplete",
+          sessionId: "session-1",
+          agentId: "test-agent",
           toolCallId: "t2",
           status: "completed",
         });
         controller.handleMessage({
           type: "streamChunk",
+          sessionId: "session-1",
+          agentId: "test-agent",
           text: "Public result",
         });
-        controller.handleMessage({ type: "streamEnd", stopReason: "end_turn" });
+        controller.handleMessage({
+          type: "streamEnd",
+          stopReason: "end_turn",
+          sessionId: "session-1",
+          agentId: "test-agent",
+        });
 
         const blocks = elements.messagesEl.querySelectorAll(".block-text");
         assert.strictEqual(blocks.length, 2, "expected text + tool + text");
@@ -2485,12 +2932,24 @@ suite("Webview", () => {
       });
 
       test("Scroll to top button scrolls messages container to top", () => {
-        controller.handleMessage({ type: "streamStart" });
+        establishSession(controller);
+        controller.handleMessage({
+          type: "streamStart",
+          sessionId: "session-1",
+          agentId: "test-agent",
+        });
         controller.handleMessage({
           type: "streamChunk",
+          sessionId: "session-1",
+          agentId: "test-agent",
           text: "Some response",
         });
-        controller.handleMessage({ type: "streamEnd", stopReason: "end_turn" });
+        controller.handleMessage({
+          type: "streamEnd",
+          stopReason: "end_turn",
+          sessionId: "session-1",
+          agentId: "test-agent",
+        });
 
         const block = elements.messagesEl.querySelector(
           ".block-text"
@@ -2521,10 +2980,30 @@ suite("Webview", () => {
       });
 
       test("Scroll to user question button scrolls messages container", () => {
-        controller.handleMessage({ type: "userMessage", text: "My question" });
-        controller.handleMessage({ type: "streamStart" });
-        controller.handleMessage({ type: "streamChunk", text: "My answer" });
-        controller.handleMessage({ type: "streamEnd", stopReason: "end_turn" });
+        establishSession(controller);
+        controller.handleMessage({
+          type: "userMessage",
+          text: "My question",
+          sessionId: "session-1",
+          agentId: "test-agent",
+        });
+        controller.handleMessage({
+          type: "streamStart",
+          sessionId: "session-1",
+          agentId: "test-agent",
+        });
+        controller.handleMessage({
+          type: "streamChunk",
+          text: "My answer",
+          sessionId: "session-1",
+          agentId: "test-agent",
+        });
+        controller.handleMessage({
+          type: "streamEnd",
+          stopReason: "end_turn",
+          sessionId: "session-1",
+          agentId: "test-agent",
+        });
 
         const block = elements.messagesEl.querySelector(
           ".message.assistant .block-text"
@@ -2557,12 +3036,24 @@ suite("Webview", () => {
       });
 
       test("Clicking a file:// link posts an openFile message to vscode", () => {
-        controller.handleMessage({ type: "streamStart" });
+        establishSession(controller);
+        controller.handleMessage({
+          type: "streamStart",
+          sessionId: "session-1",
+          agentId: "test-agent",
+        });
         controller.handleMessage({
           type: "streamChunk",
+          sessionId: "session-1",
+          agentId: "test-agent",
           text: "Here is [filename](file:///home/fiyqkrc/Documents/project/vscode-acp/src/extension.ts#L10-L20) and [relative](src/extension.ts) and [external](https://github.com) and [anchor](#L10)",
         });
-        controller.handleMessage({ type: "streamEnd", stopReason: "end_turn" });
+        controller.handleMessage({
+          type: "streamEnd",
+          stopReason: "end_turn",
+          sessionId: "session-1",
+          agentId: "test-agent",
+        });
 
         const fileLink = elements.messagesEl.querySelector(
           'a[href^="file://"]'
@@ -2636,14 +3127,19 @@ suite("Webview", () => {
       });
 
       test("Clicking a diff-header posts an openFile message with path and checkExists", () => {
+        establishSession(controller);
         controller.handleMessage({
           type: "toolCallStart",
+          sessionId: "session-1",
+          agentId: "test-agent",
           toolCallId: "tool-diff-test",
           name: "write",
           kind: "write",
         });
         controller.handleMessage({
           type: "toolCallComplete",
+          sessionId: "session-1",
+          agentId: "test-agent",
           toolCallId: "tool-diff-test",
           status: "completed",
           title: "Write file",
@@ -2679,15 +3175,46 @@ suite("Webview", () => {
       });
 
       test("Turn separation: each turn gets its own container", () => {
+        establishSession(controller);
         // First Turn
-        controller.handleMessage({ type: "userMessage", text: "Question 1" });
-        controller.handleMessage({ type: "streamChunk", text: "Answer 1" });
-        controller.handleMessage({ type: "streamEnd", stopReason: "end_turn" });
+        controller.handleMessage({
+          type: "userMessage",
+          text: "Question 1",
+          sessionId: "session-1",
+          agentId: "test-agent",
+        });
+        controller.handleMessage({
+          type: "streamChunk",
+          text: "Answer 1",
+          sessionId: "session-1",
+          agentId: "test-agent",
+        });
+        controller.handleMessage({
+          type: "streamEnd",
+          stopReason: "end_turn",
+          sessionId: "session-1",
+          agentId: "test-agent",
+        });
 
         // Second Turn
-        controller.handleMessage({ type: "userMessage", text: "Question 2" });
-        controller.handleMessage({ type: "streamChunk", text: "Answer 2" });
-        controller.handleMessage({ type: "streamEnd", stopReason: "end_turn" });
+        controller.handleMessage({
+          type: "userMessage",
+          text: "Question 2",
+          sessionId: "session-1",
+          agentId: "test-agent",
+        });
+        controller.handleMessage({
+          type: "streamChunk",
+          text: "Answer 2",
+          sessionId: "session-1",
+          agentId: "test-agent",
+        });
+        controller.handleMessage({
+          type: "streamEnd",
+          stopReason: "end_turn",
+          sessionId: "session-1",
+          agentId: "test-agent",
+        });
 
         const assistantMsgs =
           elements.messagesEl.querySelectorAll(".message.assistant");
@@ -2733,8 +3260,11 @@ suite("Webview", () => {
       };
 
       test("handles sessionMetadata with models", () => {
+        establishSession(controller);
         controller.handleMessage({
           type: "sessionMetadata",
+          sessionId: "session-1",
+          agentId: "test-agent",
           models: testModels,
           modes: null,
         });
@@ -2744,8 +3274,11 @@ suite("Webview", () => {
       });
 
       test("renders models in dropdown", () => {
+        establishSession(controller);
         controller.handleMessage({
           type: "sessionMetadata",
+          sessionId: "session-1",
+          agentId: "test-agent",
           models: testModels,
           modes: null,
         });
@@ -2765,6 +3298,8 @@ suite("Webview", () => {
         establishSession(controller);
         controller.handleMessage({
           type: "sessionMetadata",
+          sessionId: "session-1",
+          agentId: "test-agent",
           models: testModels,
           modes: null,
         });
@@ -2798,6 +3333,8 @@ suite("Webview", () => {
         // Simulate Extension replying with updated sessionMetadata
         controller.handleMessage({
           type: "sessionMetadata",
+          sessionId: "session-1",
+          agentId: "test-agent",
           models: testModels,
           modes: null,
           starredModels: ["model-2"],
@@ -3106,8 +3643,11 @@ suite("Webview", () => {
       });
 
       test("getFilteredCommands returns empty for plain slash", () => {
+        establishSession(controller);
         controller.handleMessage({
           type: "availableCommands",
+          sessionId: "session-1",
+          agentId: "test-agent",
           commands: testCommands,
         });
         const result =
@@ -3116,8 +3656,11 @@ suite("Webview", () => {
       });
 
       test("getFilteredCommands filters by prefix", () => {
+        establishSession(controller);
         controller.handleMessage({
           type: "availableCommands",
+          sessionId: "session-1",
+          agentId: "test-agent",
           commands: testCommands,
         });
         const result =
@@ -3127,8 +3670,11 @@ suite("Webview", () => {
       });
 
       test("getFilteredCommands filters by description", () => {
+        establishSession(controller);
         controller.handleMessage({
           type: "availableCommands",
+          sessionId: "session-1",
+          agentId: "test-agent",
           commands: testCommands,
         });
         const result =
@@ -3138,8 +3684,11 @@ suite("Webview", () => {
       });
 
       test("hideAutocomplete clears and hides", () => {
+        establishSession(controller);
         controller.handleMessage({
           type: "availableCommands",
+          sessionId: "session-1",
+          agentId: "test-agent",
           commands: testCommands,
         });
         elements.inputEl.textContent = "/";
@@ -3171,8 +3720,11 @@ suite("Webview", () => {
       });
 
       test("selectAutocomplete fills input with command", () => {
+        establishSession(controller);
         controller.handleMessage({
           type: "availableCommands",
+          sessionId: "session-1",
+          agentId: "test-agent",
           commands: testCommands,
         });
 
@@ -3218,8 +3770,11 @@ suite("Webview", () => {
       });
 
       test("availableCommands message updates commands", () => {
+        establishSession(controller);
         controller.handleMessage({
           type: "availableCommands",
+          sessionId: "session-1",
+          agentId: "test-agent",
           commands: testCommands,
         });
         const result =
@@ -3228,8 +3783,11 @@ suite("Webview", () => {
       });
 
       test("sessionMetadata with commands updates commands", () => {
+        establishSession(controller);
         controller.handleMessage({
           type: "sessionMetadata",
+          sessionId: "session-1",
+          agentId: "test-agent",
           commands: testCommands,
           modes: null,
           models: null,
@@ -3240,8 +3798,11 @@ suite("Webview", () => {
       });
 
       test("chatCleared does not clear commands", () => {
+        establishSession(controller);
         controller.handleMessage({
           type: "availableCommands",
+          sessionId: "session-1",
+          agentId: "test-agent",
           commands: testCommands,
         });
         controller.handleMessage({ type: "chatCleared" });
@@ -3251,8 +3812,11 @@ suite("Webview", () => {
       });
 
       test("Tab key selects command when autocomplete visible", () => {
+        establishSession(controller);
         controller.handleMessage({
           type: "availableCommands",
+          sessionId: "session-1",
+          agentId: "test-agent",
           commands: testCommands,
         });
         elements.inputEl.textContent = "/he";
@@ -3265,8 +3829,11 @@ suite("Webview", () => {
       });
 
       test("ArrowDown navigates commands", () => {
+        establishSession(controller);
         controller.handleMessage({
           type: "availableCommands",
+          sessionId: "session-1",
+          agentId: "test-agent",
           commands: testCommands,
         });
 
@@ -3478,6 +4045,8 @@ suite("Webview", () => {
       test("plan message updates display", () => {
         controller.handleMessage({
           type: "plan",
+          sessionId: "session-1",
+          agentId: "test-agent",
           plan: testPlan,
         });
         const planEl =
@@ -3486,8 +4055,18 @@ suite("Webview", () => {
       });
 
       test("planComplete message removes display", () => {
-        controller.handleMessage({ type: "plan", plan: testPlan });
-        controller.handleMessage({ type: "planComplete" });
+        establishSession(controller);
+        controller.handleMessage({
+          type: "plan",
+          plan: testPlan,
+          sessionId: "session-1",
+          agentId: "test-agent",
+        });
+        controller.handleMessage({
+          type: "planComplete",
+          sessionId: "session-1",
+          agentId: "test-agent",
+        });
         const planEl =
           elements.planContainer.querySelector(".agent-plan-sticky");
         assert.strictEqual(planEl, null);
@@ -3496,6 +4075,8 @@ suite("Webview", () => {
       test("plan message with planId displays", () => {
         controller.handleMessage({
           type: "plan",
+          sessionId: "session-1",
+          agentId: "test-agent",
           plan: { entries: testPlan.entries, planId: "p1" },
         });
         const planEl =
@@ -3507,18 +4088,31 @@ suite("Webview", () => {
       });
 
       test("planComplete with sessionId removes plan", () => {
+        establishSession(controller);
         controller.handleMessage({
           type: "plan",
+          sessionId: "session-1",
+          agentId: "test-agent",
           plan: { entries: testPlan.entries, planId: "p1" },
         });
-        controller.handleMessage({ type: "planComplete", sessionId: "s1" });
+        controller.handleMessage({
+          type: "planComplete",
+          sessionId: "session-1",
+          agentId: "test-agent",
+        });
         const planEl =
           elements.planContainer.querySelector(".agent-plan-sticky");
         assert.strictEqual(planEl, null);
       });
 
       test("chatCleared removes plan", () => {
-        controller.handleMessage({ type: "plan", plan: testPlan });
+        establishSession(controller);
+        controller.handleMessage({
+          type: "plan",
+          plan: testPlan,
+          sessionId: "session-1",
+          agentId: "test-agent",
+        });
         controller.handleMessage({ type: "chatCleared" });
         const planEl =
           elements.planContainer.querySelector(".agent-plan-sticky");
@@ -3558,8 +4152,11 @@ suite("Webview", () => {
       };
 
       test("renders one dropdown per generic config option", () => {
+        establishSession(controller);
         controller.handleMessage({
           type: "sessionMetadata",
+          sessionId: "session-1",
+          agentId: "test-agent",
           modes: null,
           models: null,
           genericConfigOptions: [thoughtLevel, otherOption],
@@ -3581,8 +4178,11 @@ suite("Webview", () => {
       });
 
       test("thought_level option gets lightbulb icon, others do not", () => {
+        establishSession(controller);
         controller.handleMessage({
           type: "sessionMetadata",
+          sessionId: "session-1",
+          agentId: "test-agent",
           modes: null,
           models: null,
           genericConfigOptions: [thoughtLevel, otherOption],
@@ -3608,8 +4208,11 @@ suite("Webview", () => {
       });
 
       test("uses option.name as the selected label", () => {
+        establishSession(controller);
         controller.handleMessage({
           type: "sessionMetadata",
+          sessionId: "session-1",
+          agentId: "test-agent",
           modes: null,
           models: null,
           genericConfigOptions: [thoughtLevel],
@@ -3622,8 +4225,11 @@ suite("Webview", () => {
       });
 
       test("sets acp-title to generic config option name and description", () => {
+        establishSession(controller);
         controller.handleMessage({
           type: "sessionMetadata",
+          sessionId: "session-1",
+          agentId: "test-agent",
           modes: null,
           models: null,
           genericConfigOptions: [
@@ -3644,8 +4250,11 @@ suite("Webview", () => {
       });
 
       test("sets acp-title to generic config option name only if description is absent", () => {
+        establishSession(controller);
         controller.handleMessage({
           type: "sessionMetadata",
+          sessionId: "session-1",
+          agentId: "test-agent",
           modes: null,
           models: null,
           genericConfigOptions: [
@@ -3666,6 +4275,8 @@ suite("Webview", () => {
         establishSession(controller);
         controller.handleMessage({
           type: "sessionMetadata",
+          sessionId: "session-1",
+          agentId: "test-agent",
           modes: null,
           models: null,
           genericConfigOptions: [thoughtLevel],
@@ -3705,8 +4316,11 @@ suite("Webview", () => {
       });
 
       test("displays item description popover on item mouseenter", () => {
+        establishSession(controller);
         controller.handleMessage({
           type: "sessionMetadata",
+          sessionId: "session-1",
+          agentId: "test-agent",
           modes: null,
           models: null,
           genericConfigOptions: [
@@ -3757,8 +4371,11 @@ suite("Webview", () => {
       });
 
       test("removes dropdown when option no longer present", () => {
+        establishSession(controller);
         controller.handleMessage({
           type: "sessionMetadata",
+          sessionId: "session-1",
+          agentId: "test-agent",
           modes: null,
           models: null,
           genericConfigOptions: [thoughtLevel],
@@ -3771,6 +4388,8 @@ suite("Webview", () => {
 
         controller.handleMessage({
           type: "sessionMetadata",
+          sessionId: "session-1",
+          agentId: "test-agent",
           modes: null,
           models: null,
           genericConfigOptions: [],
@@ -3786,18 +4405,25 @@ suite("Webview", () => {
 
     suite("interleaved message streams (messageId)", () => {
       test("new messageId creates a second assistant message without mixing text", () => {
+        establishSession(controller);
         controller.handleMessage({
           type: "streamChunk",
+          sessionId: "session-1",
+          agentId: "test-agent",
           text: "Alpha ",
           messageId: "m1",
         });
         controller.handleMessage({
           type: "streamChunk",
+          sessionId: "session-1",
+          agentId: "test-agent",
           text: "Beta",
           messageId: "m2",
         });
         controller.handleMessage({
           type: "streamChunk",
+          sessionId: "session-1",
+          agentId: "test-agent",
           text: "Gamma",
           messageId: "m1",
         });
@@ -3817,18 +4443,25 @@ suite("Webview", () => {
       });
 
       test("interleaved thought and text messageIds do not corrupt blocks", () => {
+        establishSession(controller);
         controller.handleMessage({
           type: "streamChunk",
+          sessionId: "session-1",
+          agentId: "test-agent",
           text: "Answer A",
           messageId: "m1",
         });
         controller.handleMessage({
           type: "thoughtChunk",
+          sessionId: "session-1",
+          agentId: "test-agent",
           text: "Reason B",
           messageId: "m2",
         });
         controller.handleMessage({
           type: "streamChunk",
+          sessionId: "session-1",
+          agentId: "test-agent",
           text: "Answer C",
           messageId: "m1",
         });
@@ -3853,13 +4486,18 @@ suite("Webview", () => {
       });
 
       test("duplicate messageId appends without creating a new element", () => {
+        establishSession(controller);
         controller.handleMessage({
           type: "streamChunk",
+          sessionId: "session-1",
+          agentId: "test-agent",
           text: "Alpha",
           messageId: "m1",
         });
         controller.handleMessage({
           type: "streamChunk",
+          sessionId: "session-1",
+          agentId: "test-agent",
           text: "Beta",
           messageId: "m1",
         });
@@ -3870,17 +4508,27 @@ suite("Webview", () => {
       });
 
       test("streamEnd without messageId finalizes every active stream", () => {
+        establishSession(controller);
         controller.handleMessage({
           type: "streamChunk",
+          sessionId: "session-1",
+          agentId: "test-agent",
           text: "One",
           messageId: "m1",
         });
         controller.handleMessage({
           type: "streamChunk",
+          sessionId: "session-1",
+          agentId: "test-agent",
           text: "Two",
           messageId: "m2",
         });
-        controller.handleMessage({ type: "streamEnd", stopReason: "end_turn" });
+        controller.handleMessage({
+          type: "streamEnd",
+          stopReason: "end_turn",
+          sessionId: "session-1",
+          agentId: "test-agent",
+        });
 
         const msgs = elements.messagesEl.querySelectorAll(".message.assistant");
         assert.strictEqual(msgs.length, 2);
@@ -3893,20 +4541,31 @@ suite("Webview", () => {
       });
 
       test("tool calls attach to the most recent stream", () => {
-        controller.handleMessage({ type: "streamStart" });
+        establishSession(controller);
+        controller.handleMessage({
+          type: "streamStart",
+          sessionId: "session-1",
+          agentId: "test-agent",
+        });
         controller.handleMessage({
           type: "streamChunk",
+          sessionId: "session-1",
+          agentId: "test-agent",
           text: "Note",
           messageId: "m1",
         });
         controller.handleMessage({
           type: "toolCallStart",
+          sessionId: "session-1",
+          agentId: "test-agent",
           toolCallId: "tool-1",
           name: "Read file",
           kind: "read",
         });
         controller.handleMessage({
           type: "toolCallComplete",
+          sessionId: "session-1",
+          agentId: "test-agent",
           toolCallId: "tool-1",
           status: "completed",
         });
@@ -3920,23 +4579,32 @@ suite("Webview", () => {
       });
 
       test("getToolsSnapshot aggregates tools across streams", () => {
+        establishSession(controller);
         controller.handleMessage({
           type: "streamChunk",
+          sessionId: "session-1",
+          agentId: "test-agent",
           text: "One",
           messageId: "m1",
         });
         controller.handleMessage({
           type: "toolCallStart",
+          sessionId: "session-1",
+          agentId: "test-agent",
           toolCallId: "tool-1",
           name: "Read",
         });
         controller.handleMessage({
           type: "streamChunk",
+          sessionId: "session-1",
+          agentId: "test-agent",
           text: "Two",
           messageId: "m2",
         });
         controller.handleMessage({
           type: "toolCallStart",
+          sessionId: "session-1",
+          agentId: "test-agent",
           toolCallId: "tool-2",
           name: "Search",
         });
@@ -3951,13 +4619,18 @@ suite("Webview", () => {
       });
 
       test("tool completion after a stream switch updates the original block", () => {
+        establishSession(controller);
         controller.handleMessage({
           type: "streamChunk",
+          sessionId: "session-1",
+          agentId: "test-agent",
           text: "One",
           messageId: "m1",
         });
         controller.handleMessage({
           type: "toolCallStart",
+          sessionId: "session-1",
+          agentId: "test-agent",
           toolCallId: "tool-x",
           name: "Read file",
           kind: "read",
@@ -3965,11 +4638,15 @@ suite("Webview", () => {
         // Another stream's text switches the current stream mid-tool.
         controller.handleMessage({
           type: "streamChunk",
+          sessionId: "session-1",
+          agentId: "test-agent",
           text: "Two",
           messageId: "m2",
         });
         controller.handleMessage({
           type: "toolCallComplete",
+          sessionId: "session-1",
+          agentId: "test-agent",
           toolCallId: "tool-x",
           status: "completed",
         });
@@ -3985,10 +4662,30 @@ suite("Webview", () => {
       });
 
       test("unkeyed chunks after streamEnd start a fresh message", () => {
-        controller.handleMessage({ type: "streamStart" });
-        controller.handleMessage({ type: "streamChunk", text: "First" });
-        controller.handleMessage({ type: "streamEnd", stopReason: "end_turn" });
-        controller.handleMessage({ type: "streamChunk", text: "Second" });
+        establishSession(controller);
+        controller.handleMessage({
+          type: "streamStart",
+          sessionId: "session-1",
+          agentId: "test-agent",
+        });
+        controller.handleMessage({
+          type: "streamChunk",
+          text: "First",
+          sessionId: "session-1",
+          agentId: "test-agent",
+        });
+        controller.handleMessage({
+          type: "streamEnd",
+          stopReason: "end_turn",
+          sessionId: "session-1",
+          agentId: "test-agent",
+        });
+        controller.handleMessage({
+          type: "streamChunk",
+          text: "Second",
+          sessionId: "session-1",
+          agentId: "test-agent",
+        });
 
         const msgs = elements.messagesEl.querySelectorAll(".message.assistant");
         assert.strictEqual(msgs.length, 2);
@@ -3997,14 +4694,23 @@ suite("Webview", () => {
       });
 
       test("a running tool keeps its spinner when another stream starts", () => {
-        controller.handleMessage({ type: "streamStart" });
+        establishSession(controller);
+        controller.handleMessage({
+          type: "streamStart",
+          sessionId: "session-1",
+          agentId: "test-agent",
+        });
         controller.handleMessage({
           type: "streamChunk",
+          sessionId: "session-1",
+          agentId: "test-agent",
           text: "One",
           messageId: "m1",
         });
         controller.handleMessage({
           type: "toolCallStart",
+          sessionId: "session-1",
+          agentId: "test-agent",
           toolCallId: "tool-run",
           name: "Run command",
           kind: "execute",
@@ -4013,6 +4719,8 @@ suite("Webview", () => {
         // tool must NOT be marked completed by that transition.
         controller.handleMessage({
           type: "streamChunk",
+          sessionId: "session-1",
+          agentId: "test-agent",
           text: "Two",
           messageId: "m2",
         });
@@ -4029,13 +4737,18 @@ suite("Webview", () => {
       });
 
       test("new messageId finalizes the previous stream", () => {
+        establishSession(controller);
         controller.handleMessage({
           type: "thoughtChunk",
+          sessionId: "session-1",
+          agentId: "test-agent",
           text: "Old thinking",
           messageId: "m1",
         });
         controller.handleMessage({
           type: "streamChunk",
+          sessionId: "session-1",
+          agentId: "test-agent",
           text: "New answer",
           messageId: "m2",
         });
@@ -4056,8 +4769,11 @@ suite("Webview", () => {
 
     suite("agent thought display", () => {
       test("thoughtChunk message creates thought element", () => {
+        establishSession(controller);
         controller.handleMessage({
           type: "thoughtChunk",
+          sessionId: "session-1",
+          agentId: "test-agent",
           text: "Let me think...",
         });
         const thoughtEl = elements.messagesEl.querySelector(".agent-thought");
@@ -4065,12 +4781,17 @@ suite("Webview", () => {
       });
 
       test("thoughtChunk accumulates text", () => {
+        establishSession(controller);
         controller.handleMessage({
           type: "thoughtChunk",
+          sessionId: "session-1",
+          agentId: "test-agent",
           text: "First part. ",
         });
         controller.handleMessage({
           type: "thoughtChunk",
+          sessionId: "session-1",
+          agentId: "test-agent",
           text: "Second part.",
         });
         const contentEl = elements.messagesEl.querySelector(".thought-content");
@@ -4129,24 +4850,35 @@ suite("Webview", () => {
       });
 
       test("streamStart starts new assistant message", () => {
+        establishSession(controller);
         const parentEl = controller.messageList.ensureAssistantMessage();
         const block = controller.messageList
           .getBlockManager()
           .ensureBlock("thought", parentEl, elements.typingIndicatorEl);
         block.appendContent("Old thought");
-        controller.handleMessage({ type: "streamStart" });
+        controller.handleMessage({
+          type: "streamStart",
+          sessionId: "session-1",
+          agentId: "test-agent",
+        });
         // Old thought stays in previous message
         const thoughtEl = elements.messagesEl.querySelector(".agent-thought");
         assert.ok(thoughtEl);
       });
 
       test("streamEnd finalizes thought", () => {
+        establishSession(controller);
         const parentEl = controller.messageList.ensureAssistantMessage();
         const block = controller.messageList
           .getBlockManager()
           .ensureBlock("thought", parentEl, elements.typingIndicatorEl);
         block.appendContent("Thinking...");
-        controller.handleMessage({ type: "streamEnd", stopReason: "end_turn" });
+        controller.handleMessage({
+          type: "streamEnd",
+          stopReason: "end_turn",
+          sessionId: "session-1",
+          agentId: "test-agent",
+        });
         const thoughtEl = elements.messagesEl.querySelector(".agent-thought");
         assert.ok(thoughtEl);
         assert.strictEqual(thoughtEl?.getAttribute("open"), null);
@@ -4164,9 +4896,12 @@ suite("Webview", () => {
       });
 
       test("thought content is wrapped in a scroll-fade container", () => {
+        establishSession(controller);
         const { runAllFrames } = installAnimationFrameQueue();
         controller.handleMessage({
           type: "thoughtChunk",
+          sessionId: "session-1",
+          agentId: "test-agent",
           text: "Let me think...",
         });
         const contentEl = elements.messagesEl.querySelector(
@@ -4184,9 +4919,12 @@ suite("Webview", () => {
       });
 
       test("scroll-fade fades respond to scroll position", () => {
+        establishSession(controller);
         const { runAllFrames } = installAnimationFrameQueue();
         controller.handleMessage({
           type: "thoughtChunk",
+          sessionId: "session-1",
+          agentId: "test-agent",
           text: "Let me think...",
         });
         const contentEl = elements.messagesEl.querySelector(
@@ -5300,6 +6038,7 @@ suite("Webview", () => {
     function formRequest(): ElicitationRequestMessage {
       return {
         type: "elicitationRequest",
+        agentId: "test-agent",
         requestId: "elic-1",
         message: "Please configure the deployment",
         mode: "form",
@@ -5335,6 +6074,7 @@ suite("Webview", () => {
     function urlRequest(): ElicitationRequestMessage {
       return {
         type: "elicitationRequest",
+        agentId: "test-agent",
         requestId: "elic-url",
         message: "Complete the OAuth flow",
         mode: "url",
@@ -5393,8 +6133,10 @@ suite("Webview", () => {
     });
 
     test("renders field and option description text when present", () => {
+      establishSession(controller);
       controller.handleMessage({
         type: "elicitationRequest",
+        agentId: "test-agent",
         requestId: "elic-desc",
         message: "Questionnaire",
         mode: "form",
@@ -5427,8 +6169,10 @@ suite("Webview", () => {
     });
 
     test("blocks submit when required radio field is not selected", () => {
+      establishSession(controller);
       controller.handleMessage({
         type: "elicitationRequest",
+        agentId: "test-agent",
         requestId: "elic-req-radio",
         message: "Select option",
         mode: "form",
@@ -5646,11 +6390,15 @@ suite("Webview", () => {
     });
 
     test("removes all blocks on elicitationCleared", () => {
+      establishSession(controller);
       controller.handleMessage(formRequest());
       controller.handleMessage(urlRequest());
       assert.strictEqual(blocks().length, 2);
 
-      controller.handleMessage({ type: "elicitationCleared" });
+      controller.handleMessage({
+        type: "elicitationCleared",
+        sessionId: "session-1",
+      });
 
       assert.strictEqual(blocks().length, 0);
     });

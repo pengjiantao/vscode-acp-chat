@@ -705,6 +705,7 @@ suite("Webview sessionClear", () => {
     await controller.handleMessage({
       type: "userMessage",
       sessionId: "fork-1",
+      agentId: "test-agent",
       text: "old message",
     });
     // Simulate plan/diff that should also be wiped by sessionClear via SessionStore

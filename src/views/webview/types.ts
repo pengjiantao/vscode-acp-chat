@@ -253,7 +253,7 @@ export interface PermissionToolCall {
 export interface ConnectionStateMessage {
   type: "connectionState";
   state: "disconnected" | "connecting" | "connected" | "error";
-  agentId?: string;
+  agentId: string;
 }
 
 export interface AllSessionsMessage {
@@ -281,14 +281,14 @@ export interface SessionIdChangedMessage {
 
 export interface SessionClosedMessage {
   type: "sessionClosed";
-  sessionId?: string;
-  agentId?: string;
+  sessionId: string;
+  agentId: string;
 }
 
 export interface SessionUpdatedMessage {
   type: "sessionUpdated";
-  sessionId?: string;
-  agentId?: string;
+  sessionId: string;
+  agentId: string;
   agentName?: string;
   title?: string;
   newSession?: boolean;
@@ -297,15 +297,15 @@ export interface SessionUpdatedMessage {
 
 export interface SessionLoadedMessage {
   type: "sessionLoaded";
-  sessionId?: string;
-  agentId?: string;
+  sessionId: string;
+  agentId: string;
 }
 
 export interface SessionLoadFailedMessage {
   type: "sessionLoadFailed";
-  sessionId?: string;
+  sessionId: string;
   error: string;
-  agentId?: string;
+  agentId: string;
 }
 
 export interface SessionClearMessage {
@@ -319,20 +319,20 @@ export interface SessionCopyMessage {
   type: "sessionCopy";
   sourceSessionId: string;
   targetSessionId: string;
-  agentId?: string;
-  agentName?: string;
+  agentId: string;
+  agentName: string;
 }
 
 export interface StreamStartMessage {
   type: "streamStart";
-  agentId?: string;
-  sessionId?: string;
+  agentId: string;
+  sessionId: string;
 }
 
 export interface StreamChunkMessage {
   type: "streamChunk";
-  agentId?: string;
-  sessionId?: string;
+  agentId: string;
+  sessionId: string;
   text: string;
   /** ACP `messageId` the chunk belongs to. A change signals a new assistant message. */
   messageId?: string | null;
@@ -340,8 +340,8 @@ export interface StreamChunkMessage {
 
 export interface ThoughtChunkMessage {
   type: "thoughtChunk";
-  agentId?: string;
-  sessionId?: string;
+  agentId: string;
+  sessionId: string;
   text: string;
   messageId?: string | null;
 }
@@ -350,23 +350,23 @@ export interface StreamEndMessage {
   type: "streamEnd";
   /** Why the stream ended (e.g. `end_turn`, `error`, `cancelled`). */
   stopReason?: string;
-  sessionId?: string;
-  agentId?: string;
+  sessionId: string;
+  agentId: string;
 }
 
 export interface UserMessageMessage {
   type: "userMessage";
-  sessionId?: string;
+  sessionId: string;
   text: string;
   mentions?: Mention[];
-  agentId?: string;
+  agentId: string;
   images?: string[];
 }
 
 export interface ToolCallStartMessage {
   type: "toolCallStart";
-  agentId?: string;
-  sessionId?: string;
+  agentId: string;
+  sessionId: string;
   name: string;
   toolCallId: string;
   kind?: string;
@@ -375,8 +375,8 @@ export interface ToolCallStartMessage {
 
 export interface ToolCallCompleteMessage {
   type: "toolCallComplete";
-  agentId?: string;
-  sessionId?: string;
+  agentId: string;
+  sessionId: string;
   toolCallId: string;
   status: string;
   title?: string;
@@ -391,29 +391,29 @@ export interface ToolCallCompleteMessage {
 
 export interface ModeUpdateMessage {
   type: "modeUpdate";
-  agentId?: string;
-  sessionId?: string;
+  agentId: string;
+  sessionId: string;
   modeId: string;
 }
 
 export interface AvailableCommandsMessage {
   type: "availableCommands";
-  agentId?: string;
-  sessionId?: string;
+  agentId: string;
+  sessionId: string;
   commands: AvailableCommand[];
 }
 
 export interface PlanMessage {
   type: "plan";
-  agentId?: string;
-  sessionId?: string;
+  agentId: string;
+  sessionId: string;
   plan: { entries: PlanEntry[]; planId?: string | null };
 }
 
 export interface PlanCompleteMessage {
   type: "planComplete";
-  agentId?: string;
-  sessionId?: string;
+  agentId: string;
+  sessionId: string;
 }
 
 export interface DiffSummaryMessage {
@@ -424,8 +424,8 @@ export interface DiffSummaryMessage {
 
 export interface SessionMetadataMessage {
   type: "sessionMetadata";
-  agentId?: string;
-  sessionId?: string;
+  agentId: string;
+  sessionId: string;
   modes: SessionModeState | null;
   models: SessionModelState | null;
   genericConfigOptions?: GenericConfigOption[];
@@ -435,8 +435,8 @@ export interface SessionMetadataMessage {
 
 export interface ContextUsageMessage {
   type: "contextUsage";
-  agentId?: string;
-  sessionId?: string;
+  agentId: string;
+  sessionId: string;
   used: number | null;
   size: number | null;
   cost: { amount: number; currency: string } | null;
@@ -445,8 +445,8 @@ export interface ContextUsageMessage {
 export interface ErrorMessage {
   type: "error";
   text: string;
-  agentId?: string;
-  sessionId?: string;
+  agentId: string;
+  sessionId: string;
 }
 
 export interface AgentErrorMessage {
@@ -474,8 +474,8 @@ export interface AddMentionMessage {
 
 export interface PermissionRequestMessage {
   type: "permissionRequest";
-  agentId?: string;
-  sessionId?: string;
+  agentId: string;
+  sessionId: string;
   requestId: string;
   toolCallId: string;
   toolCall: PermissionToolCall;
@@ -484,12 +484,12 @@ export interface PermissionRequestMessage {
 
 export interface PermissionClearedMessage {
   type: "permissionCleared";
-  sessionId?: string;
+  sessionId: string;
 }
 
 export interface ElicitationRequestMessage {
   type: "elicitationRequest";
-  agentId?: string;
+  agentId: string;
   sessionId?: string;
   requestId: string;
   message: string;
@@ -507,7 +507,7 @@ export interface ElicitationCompleteMessage {
 
 export interface ElicitationClearedMessage {
   type: "elicitationCleared";
-  sessionId?: string;
+  sessionId: string;
 }
 
 /**

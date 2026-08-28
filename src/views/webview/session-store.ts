@@ -208,8 +208,8 @@ export class SessionStore {
       const src = this.sessions.get(msg.sourceSessionId);
       const targetTab: SessionTab = {
         sessionId: msg.targetSessionId,
-        agentId: msg.agentId || src?.agentId || "unknown",
-        agentName: msg.agentName || src?.agentName || "Agent",
+        agentId: msg.agentId,
+        agentName: msg.agentName,
         title: src ? `${src.title} (fork)` : "New Chat",
         isGenerating: false,
       };
