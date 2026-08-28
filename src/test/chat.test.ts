@@ -2641,6 +2641,7 @@ suite("ChatViewProvider", () => {
     test("should auto-approve with the allow_once option when the kind is listed", async () => {
       const provider = makeProvider();
       const response = await (provider as any).handlePermissionRequest(
+        "test-agent",
         makeParams("edit")
       );
 
@@ -2657,7 +2658,10 @@ suite("ChatViewProvider", () => {
         { optionId: "deny", kind: "reject_once", name: "Deny" },
       ];
 
-      const response = await (provider as any).handlePermissionRequest(params);
+      const response = await (provider as any).handlePermissionRequest(
+        "test-agent",
+        params
+      );
 
       assert.strictEqual(response.outcome.outcome, "selected");
       assert.strictEqual(response.outcome.optionId, "always");
@@ -2671,11 +2675,15 @@ suite("ChatViewProvider", () => {
         { optionId: "deny", kind: "reject_once", name: "Deny" },
       ];
 
-      const pending = (provider as any).handlePermissionRequest(params);
+      const pending = (provider as any).handlePermissionRequest(
+        "test-agent",
+        params
+      );
 
       assert.strictEqual((provider as any).permissionQueue.length, 1);
 
       const entry = (provider as any).permissionQueue[0];
+      assert.strictEqual(entry.agentId, "test-agent");
       entry.resolver({ outcome: { outcome: "cancelled" } });
       const response = await pending;
       assert.strictEqual(response.outcome.outcome, "cancelled");
@@ -2684,12 +2692,14 @@ suite("ChatViewProvider", () => {
     test("should still ask for kinds not listed in the config", async () => {
       const provider = makeProvider();
       const pending = (provider as any).handlePermissionRequest(
+        "test-agent",
         makeParams("execute")
       );
 
       assert.strictEqual((provider as any).permissionQueue.length, 1);
 
       const entry = (provider as any).permissionQueue[0];
+      assert.strictEqual(entry.agentId, "test-agent");
       entry.resolver({ outcome: { outcome: "cancelled" } });
       const response = await pending;
       assert.strictEqual(response.outcome.outcome, "cancelled");
@@ -2703,12 +2713,14 @@ suite("ChatViewProvider", () => {
       );
       const provider = makeProvider();
       const pending = (provider as any).handlePermissionRequest(
+        "test-agent",
         makeParams("edit")
       );
 
       assert.strictEqual((provider as any).permissionQueue.length, 1);
 
       const entry = (provider as any).permissionQueue[0];
+      assert.strictEqual(entry.agentId, "test-agent");
       entry.resolver({ outcome: { outcome: "cancelled" } });
       const response = await pending;
       assert.strictEqual(response.outcome.outcome, "cancelled");
@@ -2787,6 +2799,7 @@ suite("ChatViewProvider", () => {
       const { provider, messages } = makeProvider();
 
       const pending = (provider as any).handleElicitationRequest(
+        "test-agent",
         makeFormParams()
       );
 
@@ -2794,6 +2807,7 @@ suite("ChatViewProvider", () => {
       assert.strictEqual(messages.length, 1);
       const msg = messages[0];
       assert.strictEqual(msg.type, "elicitationRequest");
+      assert.strictEqual(msg.agentId, "test-agent");
       assert.ok(msg.requestId.startsWith("elic-"));
       assert.strictEqual(msg.message, "Provide the deploy target");
       assert.strictEqual(msg.mode, "form");
@@ -2801,6 +2815,7 @@ suite("ChatViewProvider", () => {
       assert.strictEqual(msg.url, undefined);
 
       const entry = (provider as any).elicitationQueue[0];
+      assert.strictEqual(entry.agentId, "test-agent");
       entry.resolver({ action: "decline" });
       return pending.then((response: any) => {
         assert.strictEqual(response.action, "decline");
@@ -2811,6 +2826,7 @@ suite("ChatViewProvider", () => {
       const { provider, messages } = makeProvider();
 
       const pending = (provider as any).handleElicitationRequest(
+        "test-agent",
         makeUrlParams()
       );
 
@@ -2831,6 +2847,7 @@ suite("ChatViewProvider", () => {
     test("should resolve accept with content on elicitationResponse", async () => {
       const { provider } = makeProvider();
       const pending = (provider as any).handleElicitationRequest(
+        "test-agent",
         makeFormParams()
       );
       const requestId = (provider as any).elicitationQueue[0].id;
@@ -2854,6 +2871,7 @@ suite("ChatViewProvider", () => {
     test("should resolve decline and cancel on elicitationResponse", async () => {
       const { provider } = makeProvider();
       const pending = (provider as any).handleElicitationRequest(
+        "test-agent",
         makeFormParams()
       );
       const requestId = (provider as any).elicitationQueue[0].id;
@@ -2872,6 +2890,7 @@ suite("ChatViewProvider", () => {
     test("should resolve a pending url elicitation on complete notification", () => {
       const { provider, messages } = makeProvider();
       const pending = (provider as any).handleElicitationRequest(
+        "test-agent",
         makeUrlParams()
       );
 
@@ -2893,7 +2912,7 @@ suite("ChatViewProvider", () => {
 
     test("should ignore complete notifications for unknown elicitation ids", () => {
       const { provider, messages } = makeProvider();
-      (provider as any).handleElicitationRequest(makeUrlParams());
+      (provider as any).handleElicitationRequest("test-agent", makeUrlParams());
 
       (provider as any).handleElicitationComplete({
         elicitationId: "unknown-id",
@@ -2912,9 +2931,11 @@ suite("ChatViewProvider", () => {
       const { provider, messages } = makeProvider();
       (provider as any).activeSessionId = "test-session";
       const pending1 = (provider as any).handleElicitationRequest(
+        "test-agent",
         makeFormParams()
       );
       const pending2 = (provider as any).handleElicitationRequest(
+        "test-agent",
         makeUrlParams()
       );
 

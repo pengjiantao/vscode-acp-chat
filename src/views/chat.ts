@@ -2190,23 +2190,13 @@ export class ChatViewProvider
   }
 
   public async handlePermissionRequest(
-    agentIdOrParams: string | RequestPermissionRequest,
-    maybeParams?: RequestPermissionRequest
+    agentId: string,
+    params: RequestPermissionRequest
   ): Promise<RequestPermissionResponse> {
-    let agentId = this.activeAgentId;
-    let params: RequestPermissionRequest;
-
-    if (typeof agentIdOrParams === "string") {
-      agentId = agentIdOrParams;
-      params = maybeParams!;
-    } else {
-      params = agentIdOrParams;
-    }
-
     const autoApprovedKinds = vscode.workspace
       .getConfiguration("vscode-acp-chat")
       .get<string[]>("autoApprovePermissionKinds", []);
-    const toolKind = params?.toolCall?.kind;
+    const toolKind = params.toolCall.kind;
     if (toolKind && autoApprovedKinds.includes(toolKind)) {
       const options = params.options || [];
       const allowOption =
@@ -2237,12 +2227,12 @@ export class ChatViewProvider
         agentId,
         sessionId: params.sessionId,
         requestId,
-        toolCallId: params?.toolCall?.toolCallId,
+        toolCallId: params.toolCall.toolCallId,
         toolCall: {
-          kind: params?.toolCall?.kind || "Unknown",
-          title: params?.toolCall?.title || "Tool Call",
+          kind: params.toolCall.kind || "Unknown",
+          title: params.toolCall.title || "Tool Call",
         },
-        options: (params?.options || []).map((opt) => ({
+        options: (params.options || []).map((opt) => ({
           optionId: opt.optionId,
           kind: opt.kind,
           name: opt.name,
@@ -2252,19 +2242,9 @@ export class ChatViewProvider
   }
 
   public handleElicitationRequest(
-    agentIdOrParams: string | CreateElicitationRequest,
-    maybeParams?: CreateElicitationRequest
+    agentId: string,
+    params: CreateElicitationRequest
   ): Promise<CreateElicitationResponse> {
-    let agentId = this.activeAgentId;
-    let params: CreateElicitationRequest;
-
-    if (typeof agentIdOrParams === "string") {
-      agentId = agentIdOrParams;
-      params = maybeParams!;
-    } else {
-      params = agentIdOrParams;
-    }
-
     // The SDK carries a sessionId only on the session-scoped elicitation
     // variant; attribute other modes to the session that was active when the
     // agent asked (that agent's request is what triggered the elicitation).
@@ -2280,7 +2260,7 @@ export class ChatViewProvider
         agentId,
         sessionId: requestSessionId,
         elicitationId:
-          params?.mode === "url"
+          params.mode === "url"
             ? (params as CreateElicitationRequest & { elicitationId?: string })
                 .elicitationId
             : undefined,
@@ -2293,11 +2273,11 @@ export class ChatViewProvider
         agentId,
         sessionId: requestSessionId,
         requestId,
-        message: params?.message,
-        mode: params?.mode,
-        ...(params?.mode === "form"
+        message: params.message,
+        mode: params.mode,
+        ...(params.mode === "form"
           ? { schema: params.requestedSchema }
-          : params?.mode === "url"
+          : params.mode === "url"
             ? { url: params.url, elicitationId: params.elicitationId }
             : {}),
       });
