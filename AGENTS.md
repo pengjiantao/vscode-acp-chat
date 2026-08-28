@@ -17,9 +17,10 @@ VS Code extension that bridges ACP (Agent Client Protocol) agents to a native si
 
 ```bash
 npm install                          # install (Node 22 required)
-npm run check-types                  # tsc --noEmit — typecheck only (includes src excluding webview per tsconfig exclude)
-npm run compile                      # check-types + esbuild (dev, with sourcemaps)
-npm run package                      # check-types + esbuild --production (minified, no sourcemap) — same as vscode:prepublish
+npm run check-types                  # tsc --noEmit — typecheck (root tsconfig; excludes webview)
+npm run check-types:webview          # tsc --noEmit -p src/views/webview/tsconfig.json — webview-only typecheck
+npm run compile                      # check-types + check-types:webview + esbuild (dev, with sourcemaps)
+npm run package                      # check-types + check-types:webview + esbuild --production (minified, no sourcemap) — same as vscode:prepublish
 npm run watch                        # parallel: watch:esbuild + watch:tsc via npm-run-all
 npm run lint                         # eslint src --fix
 npm run format                       # prettier --write "src/**/*.ts" "*.{json,md}"
@@ -33,11 +34,12 @@ CI runs in this exact order — replicate locally:
 ```bash
 npm run lint
 npm run check-types
+npm run check-types:webview
 npm test          # needs xvfb on Linux headless: Xvfb :99 & DISPLAY=:99 npm test
 npx @vscode/vsce package --out vscode-acp-chat.vsix
 ```
 
-Do not skip `check-types` before `compile`/`package` — `esbuild.js` does **no** type checking.
+Do not skip `check-types`/`check-types:webview` before `compile`/`package` — `esbuild.js` does **no** type checking.
 
 ## Tests
 
@@ -72,7 +74,7 @@ src/utils/                # file-search, workspace, bin-paths, async-queue, diff
 src/test/                 # Mocha tests (run via VS Code harness)
 ```
 
-- `src/views/webview/**` is **excluded** from `tsconfig.json` `include` — it is type-checked only incidentally and bundled via esbuild iife. Changing it won't surface in `npm run check-types` unless you adjust the exclude; verify via `npm run compile` instead.
+- `src/views/webview/**` is **excluded** from `tsconfig.json` `include` — it has its own `tsconfig.json` checked by `check-types:webview` (run by `compile`/`package` and CI); changing it won't surface in plain `npm run check-types`.
 - `src/extension.ts` `retainContextWhenHidden: true` on the webview — assume webview state persists.
 - Agent detection is `$PATH`-based (see `README.md` table); custom agents merge via `vscode-acp-chat.customAgents` setting.
 
@@ -80,6 +82,6 @@ src/test/                 # Mocha tests (run via VS Code harness)
 
 - `dist/` is the deploy artifact, `out/` is the test-compile artifact — don't edit either; `clean-out` wipes `out/` on every `pretest`/`precoverage`.
 - esbuild `external: ["vscode"]` — never bundle `vscode` API.
-- `npm run compile` and `npm run package` both run `check-types` first; `node esbuild.js` alone skips it (use only for quick iteration).
+- `npm run compile` and `npm run package` both run `check-types` + `check-types:webview` first; `node esbuild.js` alone skips them (use only for quick iteration).
 - `.vscodeignore` strips `src/`, `out/`, `*.ts`, `*.map` from the VSIX — only `dist/` ships. A change that only alters `src` without rebuilding `dist` will not appear in `vsce package` output.
 - Webview build is not watched by `tsc --watch` (excluded) — `npm run watch` runs both watchers; running only `watch:tsc` will miss webview changes.

@@ -33,6 +33,9 @@ jobs:
       - name: Run type check
         run: npm run check-types
 
+      - name: Run webview type check
+        run: npm run check-types:webview
+
       - name: Setup xvfb for tests
         run: |
           sudo apt-get update
