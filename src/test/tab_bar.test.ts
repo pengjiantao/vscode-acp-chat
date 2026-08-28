@@ -375,4 +375,113 @@ suite("TabBarComponent Test Suite", () => {
       0
     );
   });
+
+  test("setActiveSession scrolls the scrollArea to reveal an overflowing tab to the right", () => {
+    const tabs: SessionTab[] = [
+      {
+        sessionId: "s1",
+        agentId: "gemini",
+        agentName: "Gemini",
+        title: "Tab 1",
+      },
+      {
+        sessionId: "s2",
+        agentId: "gemini",
+        agentName: "Gemini",
+        title: "Tab 2",
+      },
+    ];
+    const tabBar = new TabBarComponent(ctx, {});
+    tabBar.setSessions(tabs, "s1");
+
+    const scrollArea =
+      tabBar.containerEl.querySelector<HTMLElement>(".tabs-scroll-area")!;
+    const tabEls =
+      tabBar.containerEl.querySelectorAll<HTMLElement>(".tab-item");
+
+    scrollArea.getBoundingClientRect = () =>
+      ({
+        left: 0,
+        right: 200,
+        top: 0,
+        bottom: 32,
+        width: 200,
+        height: 32,
+      }) as DOMRect;
+    tabEls[1].getBoundingClientRect = () =>
+      ({
+        left: 220,
+        right: 300,
+        top: 0,
+        bottom: 32,
+        width: 80,
+        height: 32,
+      }) as DOMRect;
+
+    let scrolledTo: ScrollToOptions | null = null;
+    scrollArea.scrollTo = (options?: ScrollToOptions | number) => {
+      if (typeof options === "object") {
+        scrolledTo = options;
+      }
+    };
+
+    tabBar.setActiveSession("s2");
+
+    assert.deepStrictEqual(scrolledTo, { left: 100, behavior: "smooth" });
+  });
+
+  test("setActiveSession scrolls the scrollArea to reveal an overflowing tab to the left", () => {
+    const tabs: SessionTab[] = [
+      {
+        sessionId: "s1",
+        agentId: "gemini",
+        agentName: "Gemini",
+        title: "Tab 1",
+      },
+      {
+        sessionId: "s2",
+        agentId: "gemini",
+        agentName: "Gemini",
+        title: "Tab 2",
+      },
+    ];
+    const tabBar = new TabBarComponent(ctx, {});
+    tabBar.setSessions(tabs, "s2");
+
+    const scrollArea =
+      tabBar.containerEl.querySelector<HTMLElement>(".tabs-scroll-area")!;
+    const tabEls =
+      tabBar.containerEl.querySelectorAll<HTMLElement>(".tab-item");
+
+    scrollArea.scrollLeft = 150;
+    scrollArea.getBoundingClientRect = () =>
+      ({
+        left: 50,
+        right: 250,
+        top: 0,
+        bottom: 32,
+        width: 200,
+        height: 32,
+      }) as DOMRect;
+    tabEls[0].getBoundingClientRect = () =>
+      ({
+        left: 10,
+        right: 90,
+        top: 0,
+        bottom: 32,
+        width: 80,
+        height: 32,
+      }) as DOMRect;
+
+    let scrolledTo: ScrollToOptions | null = null;
+    scrollArea.scrollTo = (options?: ScrollToOptions | number) => {
+      if (typeof options === "object") {
+        scrolledTo = options;
+      }
+    };
+
+    tabBar.setActiveSession("s1");
+
+    assert.deepStrictEqual(scrolledTo, { left: 110, behavior: "smooth" });
+  });
 });

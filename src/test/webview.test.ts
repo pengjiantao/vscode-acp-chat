@@ -2380,6 +2380,78 @@ suite("Webview", () => {
         assert.strictEqual(elements.inputEl.textContent, "Public result");
       });
 
+      test("Scroll to top button scrolls messages container to top", () => {
+        controller.handleMessage({ type: "streamStart" });
+        controller.handleMessage({
+          type: "streamChunk",
+          text: "Some response",
+        });
+        controller.handleMessage({ type: "streamEnd" });
+
+        const block = elements.messagesEl.querySelector(
+          ".block-text"
+        ) as HTMLElement;
+        dispatchDoubleClick(block);
+
+        const originalScrollTo = elements.messagesEl.scrollTo;
+        try {
+          let scrolledTo: any = null;
+          elements.messagesEl.scrollTo = (options: any) => {
+            scrolledTo = options;
+          };
+
+          const topBtn = block.querySelector(
+            '.action-btn[acp-title="Scroll to top"]'
+          ) as HTMLElement;
+          assert.ok(topBtn, "expected Scroll to top button");
+          topBtn.click();
+
+          assert.deepStrictEqual(scrolledTo, { top: 0, behavior: "smooth" });
+        } finally {
+          if (originalScrollTo) {
+            elements.messagesEl.scrollTo = originalScrollTo;
+          } else {
+            delete (elements.messagesEl as any).scrollTo;
+          }
+        }
+      });
+
+      test("Scroll to user question button scrolls messages container", () => {
+        controller.handleMessage({ type: "userMessage", text: "My question" });
+        controller.handleMessage({ type: "streamStart" });
+        controller.handleMessage({ type: "streamChunk", text: "My answer" });
+        controller.handleMessage({ type: "streamEnd" });
+
+        const block = elements.messagesEl.querySelector(
+          ".message.assistant .block-text"
+        ) as HTMLElement;
+        assert.ok(block, "expected assistant block");
+        dispatchDoubleClick(block);
+
+        const originalScrollTo = elements.messagesEl.scrollTo;
+        try {
+          let scrolledTo: any = null;
+          elements.messagesEl.scrollTo = (options: any) => {
+            scrolledTo = options;
+          };
+
+          const userBtn = block.querySelector(
+            '.action-btn[acp-title="Scroll to user question"]'
+          ) as HTMLElement;
+          assert.ok(userBtn, "expected Scroll to user question button");
+          userBtn.click();
+
+          assert.ok(scrolledTo !== null, "expected scrollTo to be called");
+          assert.strictEqual(scrolledTo.behavior, "smooth");
+        } finally {
+          if (originalScrollTo) {
+            elements.messagesEl.scrollTo = originalScrollTo;
+          } else {
+            delete (elements.messagesEl as any).scrollTo;
+          }
+        }
+      });
+
       test("Clicking a file:// link posts an openFile message to vscode", () => {
         controller.handleMessage({ type: "streamStart" });
         controller.handleMessage({

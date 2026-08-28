@@ -1069,7 +1069,6 @@ export class MessageListComponent implements MessageHandler {
   }
 
   scrollToPreviousUserMessage(messageEl: HTMLElement): void {
-    this.disableAutoScroll();
     const active = this.getOrCreateSessionState();
     const allMessages = Array.from(
       active.containerEl.querySelectorAll(".message")
@@ -1079,10 +1078,7 @@ export class MessageListComponent implements MessageHandler {
 
     for (let index = currentIdx - 1; index >= 0; index--) {
       if (allMessages[index].classList.contains("user")) {
-        allMessages[index].scrollIntoView({
-          behavior: "smooth",
-          block: "start",
-        });
+        this.scrollFade.scrollToElement(allMessages[index] as HTMLElement);
         break;
       }
     }

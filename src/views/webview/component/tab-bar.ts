@@ -269,11 +269,25 @@ export class TabBarComponent implements MessageHandler {
       el.classList.toggle("active", match);
       el.setAttribute("aria-selected", match ? "true" : "false");
       if (match) {
-        el.scrollIntoView?.({
-          behavior: "smooth",
-          inline: "nearest",
-          block: "nearest",
-        });
+        const tabRect = el.getBoundingClientRect();
+        const areaRect = this.scrollArea.getBoundingClientRect();
+        if (tabRect.left < areaRect.left) {
+          const targetLeft =
+            this.scrollArea.scrollLeft + (tabRect.left - areaRect.left);
+          if (typeof this.scrollArea.scrollTo === "function") {
+            this.scrollArea.scrollTo({ left: targetLeft, behavior: "smooth" });
+          } else {
+            this.scrollArea.scrollLeft = targetLeft;
+          }
+        } else if (tabRect.right > areaRect.right) {
+          const targetLeft =
+            this.scrollArea.scrollLeft + (tabRect.right - areaRect.right);
+          if (typeof this.scrollArea.scrollTo === "function") {
+            this.scrollArea.scrollTo({ left: targetLeft, behavior: "smooth" });
+          } else {
+            this.scrollArea.scrollLeft = targetLeft;
+          }
+        }
       }
     }
   }

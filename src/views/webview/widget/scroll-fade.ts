@@ -167,7 +167,39 @@ export class ScrollFadeController {
   /** Smoothly scroll to the top and disable auto-scroll. */
   scrollToTop(): void {
     this.disableAutoScroll();
-    this.contentEl.scrollTo({ top: 0, behavior: "smooth" });
+    if (typeof this.contentEl.scrollTo === "function") {
+      this.contentEl.scrollTo({ top: 0, behavior: "smooth" });
+    } else {
+      this.contentEl.scrollTop = 0;
+    }
+  }
+
+  /**
+   * Smoothly scroll the container to align a specific child element to the top,
+   * without scrolling any outer ancestor containers or the window.
+   */
+  scrollToElement(targetEl: HTMLElement): void {
+    if (this.disposed) return;
+    this.disableAutoScroll();
+
+    const containerRect = this.contentEl.getBoundingClientRect();
+    const targetRect = targetEl.getBoundingClientRect();
+    const style = this.win?.getComputedStyle
+      ? this.win.getComputedStyle(this.contentEl)
+      : null;
+    const paddingTop = style ? parseFloat(style.paddingTop) || 0 : 0;
+
+    const targetTop =
+      this.contentEl.scrollTop +
+      (targetRect.top - containerRect.top) -
+      paddingTop;
+    const clampedTop = Math.max(0, targetTop);
+
+    if (typeof this.contentEl.scrollTo === "function") {
+      this.contentEl.scrollTo({ top: clampedTop, behavior: "smooth" });
+    } else {
+      this.contentEl.scrollTop = clampedTop;
+    }
   }
 
   /** True when the content is within the bottom threshold of its scroll end. */
