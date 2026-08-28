@@ -177,11 +177,17 @@ export class WebviewController implements MessageHandler {
       if (next.metadataMsg) {
         this.sessionToolbar.updateMetadata(next.metadataMsg);
       } else {
+        // Deliberate: fresh metadata clears the previous session's stale
+        // starredModels; updateMetadata only replaces them on non-empty arrays.
         this.sessionToolbar.updateMetadata({
           type: "sessionMetadata",
+          agentId: next.agentId,
+          sessionId,
           modes: null,
           models: null,
           genericConfigOptions: [],
+          commands: null,
+          starredModels: [],
         });
       }
 
@@ -193,6 +199,7 @@ export class WebviewController implements MessageHandler {
           type: "contextUsage",
           used: null,
           size: null,
+          cost: null,
         });
       }
 
@@ -437,6 +444,7 @@ export class WebviewController implements MessageHandler {
             type: "contextUsage",
             used: null,
             size: null,
+            cost: null,
           });
         }
         return;

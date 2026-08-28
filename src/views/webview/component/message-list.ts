@@ -1,9 +1,18 @@
+import { sessionIdOf } from "../message-utils";
 import type {
   AvailableCommand,
+  ElicitationCompleteMessage,
+  ElicitationRequestMessage,
   ExtensionMessage,
   Mention,
   MessageListElements,
+  StreamChunkMessage,
+  ThoughtChunkMessage,
   Tool,
+  ToolCallCompleteMessage,
+  ToolCallStartMessage,
+  ToolKind,
+  UserMessageMessage,
 } from "../types";
 import type { WebviewContext } from "../context";
 import type { MessageHandler } from "../message-router";
@@ -12,6 +21,16 @@ import { BlockManager } from "../block/block-manager";
 import { TextBlock } from "../block/text-block";
 import { ToolBlock } from "../block/tool-block";
 import { ElicitationBlock } from "../block/elicitation-block";
+
+/**
+ * The wire `kind` string from the host is unconstrained (SDK type), while
+ * `ToolKind` only names the kinds the webview treats specially. This is a
+ * type seam: unknown kinds pass through unchanged and fall back to the
+ * tool-block's default rendering.
+ */
+function toToolKind(kind: string | undefined): ToolKind | undefined {
+  return kind as ToolKind | undefined;
+}
 import { BlockActionsComponent } from "./block-actions";
 import { ScrollFadeController } from "../widget/scroll-fade";
 import { getRequiredElement } from "../widget/dom";
@@ -430,7 +449,7 @@ export class MessageListComponent implements MessageHandler {
       return;
     }
 
-    const sessionId = msg.sessionId || this.activeSessionId || "default";
+    const sessionId = sessionIdOf(msg) || this.activeSessionId || "default";
     const session = this.getOrCreateSessionState(sessionId);
 
     switch (msg.type) {
@@ -475,7 +494,7 @@ export class MessageListComponent implements MessageHandler {
 
   private handleUserMessage(
     session: SessionMessageState,
-    msg: ExtensionMessage
+    msg: UserMessageMessage
   ): void {
     // Always reset assistant state before a new turn
     this.resetStreams(session);
@@ -498,7 +517,7 @@ export class MessageListComponent implements MessageHandler {
 
   private handleStreamChunk(
     session: SessionMessageState,
-    msg: ExtensionMessage
+    msg: StreamChunkMessage
   ): void {
     if (!msg.text) return;
     if (session.isLoading) {
@@ -527,7 +546,7 @@ export class MessageListComponent implements MessageHandler {
 
   private handleThoughtChunk(
     session: SessionMessageState,
-    msg: ExtensionMessage
+    msg: ThoughtChunkMessage
   ): void {
     if (!msg.text) return;
     if (session.isLoading) {
@@ -547,7 +566,7 @@ export class MessageListComponent implements MessageHandler {
 
   private handleToolCallStart(
     session: SessionMessageState,
-    msg: ExtensionMessage
+    msg: ToolCallStartMessage
   ): void {
     if (!msg.toolCallId || !msg.name) return;
     if (session.isLoading) {
@@ -569,20 +588,18 @@ export class MessageListComponent implements MessageHandler {
     }
   }
 
-  /**
-   * Apply a tool_call start to a tool block. The guard is the type-narrowing
-   * mechanism for the optional `ExtensionMessage` fields (property narrowing
-   * does not flow into whole-object assignability at the call site).
-   */
-  private applyToolCallStart(block: ToolBlock, msg: ExtensionMessage): void {
+  private applyToolCallStart(
+    block: ToolBlock,
+    msg: ToolCallStartMessage
+  ): void {
     if (!msg.toolCallId || !msg.name) return;
-    if (msg.kind) block.kind = msg.kind;
+    if (msg.kind) block.kind = toToolKind(msg.kind);
     if (msg.name) block.title = msg.name;
 
     block.updateSummary({
       toolCallId: msg.toolCallId,
       title: msg.name || block.title || "Tool",
-      kind: msg.kind,
+      kind: toToolKind(msg.kind),
       status: "in_progress",
       rawInput: msg.rawInput,
     });
@@ -590,7 +607,7 @@ export class MessageListComponent implements MessageHandler {
 
   private handleToolCallComplete(
     session: SessionMessageState,
-    msg: ExtensionMessage
+    msg: ToolCallCompleteMessage
   ): void {
     if (!msg.toolCallId) return;
     const stream =
@@ -602,7 +619,7 @@ export class MessageListComponent implements MessageHandler {
       this.elements.typingIndicatorEl
     );
     if (block) {
-      if (msg.kind) block.kind = msg.kind;
+      if (msg.kind) block.kind = toToolKind(msg.kind);
       if (msg.title) block.title = msg.title;
       if (msg.status) block.status = msg.status;
 
@@ -613,7 +630,7 @@ export class MessageListComponent implements MessageHandler {
       block.updateSummary({
         toolCallId: msg.toolCallId,
         title: finalTitle,
-        kind: msg.kind || block.kind,
+        kind: toToolKind(msg.kind) || block.kind,
         status: msg.status || "completed",
         locations: msg.locations,
         rawInput: msg.rawInput,
@@ -627,7 +644,7 @@ export class MessageListComponent implements MessageHandler {
       block.updateDetails({
         toolCallId: msg.toolCallId,
         title: finalTitle,
-        kind: msg.kind || block.kind,
+        kind: toToolKind(msg.kind) || block.kind,
         status: msg.status || "completed",
         locations: msg.locations,
         rawInput: msg.rawInput,
@@ -655,7 +672,7 @@ export class MessageListComponent implements MessageHandler {
    */
   private handleElicitationRequest(
     session: SessionMessageState,
-    msg: ExtensionMessage
+    msg: ElicitationRequestMessage
   ): void {
     if (!msg.requestId) return;
     const block = new ElicitationBlock(this.ctx, {
@@ -681,7 +698,7 @@ export class MessageListComponent implements MessageHandler {
    */
   private handleElicitationComplete(
     session: SessionMessageState,
-    msg: ExtensionMessage
+    msg: ElicitationCompleteMessage
   ): void {
     if (!msg.elicitationId) return;
     for (const [requestId, block] of session.elicitationBlocks) {

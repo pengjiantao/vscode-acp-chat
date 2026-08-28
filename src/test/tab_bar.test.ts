@@ -11,6 +11,7 @@ import type {
   SessionTab,
   VsCodeApi,
   ExtensionMessage,
+  CloseSessionMessage,
 } from "../views/webview/types";
 
 suite("TabBarComponent Test Suite", () => {
@@ -167,8 +168,14 @@ suite("TabBarComponent Test Suite", () => {
 
     assert.strictEqual(sentMessages.length, 1);
     assert.strictEqual(sentMessages[0].type, "closeSession");
-    assert.strictEqual((sentMessages[0] as ExtensionMessage).sessionId, "s1");
-    assert.strictEqual((sentMessages[0] as ExtensionMessage).agentId, "gemini");
+    assert.strictEqual(
+      (sentMessages[0] as CloseSessionMessage).sessionId,
+      "s1"
+    );
+    assert.strictEqual(
+      (sentMessages[0] as CloseSessionMessage).agentId,
+      "gemini"
+    );
   });
 
   test("hides more button by default when not overflowing", () => {

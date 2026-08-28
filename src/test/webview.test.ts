@@ -15,7 +15,7 @@ import type {
   VsCodeApi,
   WebviewElements,
   Mention,
-  ExtensionMessage,
+  ElicitationRequestMessage,
 } from "../views/webview/types";
 import { ansiToHtml, hasAnsiCodes } from "../views/webview/ansi-render";
 import { escapeHtml } from "../views/webview/html-utils";
@@ -1507,7 +1507,7 @@ suite("Webview", () => {
           "running"
         );
 
-        controller.handleMessage({ type: "streamEnd" });
+        controller.handleMessage({ type: "streamEnd", stopReason: "end_turn" });
 
         const tools = controller.getTools();
         assert.strictEqual(tools["tool-stale-running"].status, "completed");
@@ -1579,7 +1579,6 @@ suite("Webview", () => {
           toolCallId: "tool-in-progress-1",
           name: "Read file",
           kind: "read",
-          status: "in_progress",
         });
 
         // Start another tool to trigger finalizeActiveBlocksExcept
@@ -1867,7 +1866,7 @@ suite("Webview", () => {
           type: "thoughtChunk",
           text: "before continuing.",
         });
-        controller.handleMessage({ type: "streamEnd" });
+        controller.handleMessage({ type: "streamEnd", stopReason: "end_turn" });
 
         const thoughts = elements.messagesEl.querySelectorAll(".agent-thought");
         assert.strictEqual(thoughts.length, 1);
@@ -2217,6 +2216,7 @@ suite("Webview", () => {
         controller.handleMessage({ type: "streamChunk", text: "**bold**" });
         controller.handleMessage({
           type: "streamEnd",
+          stopReason: "end_turn",
         });
 
         const msgs = elements.messagesEl.querySelectorAll(".message.assistant");
@@ -2237,7 +2237,7 @@ suite("Webview", () => {
       test("does not render action buttons after streamEnd", () => {
         controller.handleMessage({ type: "streamStart" });
         controller.handleMessage({ type: "streamChunk", text: "Final output" });
-        controller.handleMessage({ type: "streamEnd" });
+        controller.handleMessage({ type: "streamEnd", stopReason: "end_turn" });
 
         const assistantMsg =
           elements.messagesEl.querySelector(".message.assistant");
@@ -2256,7 +2256,7 @@ suite("Webview", () => {
       test("double-clicking a text block focuses it and shows floating actions", () => {
         controller.handleMessage({ type: "streamStart" });
         controller.handleMessage({ type: "streamChunk", text: "Final output" });
-        controller.handleMessage({ type: "streamEnd" });
+        controller.handleMessage({ type: "streamEnd", stopReason: "end_turn" });
 
         const block = elements.messagesEl.querySelector(
           ".block-text"
@@ -2297,7 +2297,7 @@ suite("Webview", () => {
       test("clicking outside dismisses the focused block", () => {
         controller.handleMessage({ type: "streamStart" });
         controller.handleMessage({ type: "streamChunk", text: "Text" });
-        controller.handleMessage({ type: "streamEnd" });
+        controller.handleMessage({ type: "streamEnd", stopReason: "end_turn" });
 
         const block = elements.messagesEl.querySelector(
           ".block-text"
@@ -2322,7 +2322,7 @@ suite("Webview", () => {
       test("clicking outside the messages container dismisses the focused block", () => {
         controller.handleMessage({ type: "streamStart" });
         controller.handleMessage({ type: "streamChunk", text: "Text" });
-        controller.handleMessage({ type: "streamEnd" });
+        controller.handleMessage({ type: "streamEnd", stopReason: "end_turn" });
 
         const block = elements.messagesEl.querySelector(
           ".block-text"
@@ -2348,7 +2348,7 @@ suite("Webview", () => {
       test("keyboard Enter on a focused message reveals the actions", () => {
         controller.handleMessage({ type: "streamStart" });
         controller.handleMessage({ type: "streamChunk", text: "Output" });
-        controller.handleMessage({ type: "streamEnd" });
+        controller.handleMessage({ type: "streamEnd", stopReason: "end_turn" });
 
         const messageEl = elements.messagesEl.querySelector(
           ".message.assistant"
@@ -2380,7 +2380,7 @@ suite("Webview", () => {
           type: "streamChunk",
           text: "See [file](file:///x)",
         });
-        controller.handleMessage({ type: "streamEnd" });
+        controller.handleMessage({ type: "streamEnd", stopReason: "end_turn" });
 
         const link = elements.messagesEl.querySelector(
           "a[href^='file://']"
@@ -2403,10 +2403,10 @@ suite("Webview", () => {
       test("double-clicking a second block moves the focus", () => {
         controller.handleMessage({ type: "streamStart" });
         controller.handleMessage({ type: "streamChunk", text: "Alpha" });
-        controller.handleMessage({ type: "streamEnd" });
+        controller.handleMessage({ type: "streamEnd", stopReason: "end_turn" });
         controller.handleMessage({ type: "streamStart" });
         controller.handleMessage({ type: "streamChunk", text: "Beta" });
-        controller.handleMessage({ type: "streamEnd" });
+        controller.handleMessage({ type: "streamEnd", stopReason: "end_turn" });
 
         const blocks = elements.messagesEl.querySelectorAll(".block-text");
         assert.strictEqual(blocks.length, 2);
@@ -2427,7 +2427,7 @@ suite("Webview", () => {
       test("a new turn dismisses a focused block", () => {
         controller.handleMessage({ type: "streamStart" });
         controller.handleMessage({ type: "streamChunk", text: "Alpha" });
-        controller.handleMessage({ type: "streamEnd" });
+        controller.handleMessage({ type: "streamEnd", stopReason: "end_turn" });
 
         const block = elements.messagesEl.querySelector(
           ".block-text"
@@ -2464,7 +2464,7 @@ suite("Webview", () => {
           type: "streamChunk",
           text: "Public result",
         });
-        controller.handleMessage({ type: "streamEnd" });
+        controller.handleMessage({ type: "streamEnd", stopReason: "end_turn" });
 
         const blocks = elements.messagesEl.querySelectorAll(".block-text");
         assert.strictEqual(blocks.length, 2, "expected text + tool + text");
@@ -2490,7 +2490,7 @@ suite("Webview", () => {
           type: "streamChunk",
           text: "Some response",
         });
-        controller.handleMessage({ type: "streamEnd" });
+        controller.handleMessage({ type: "streamEnd", stopReason: "end_turn" });
 
         const block = elements.messagesEl.querySelector(
           ".block-text"
@@ -2524,7 +2524,7 @@ suite("Webview", () => {
         controller.handleMessage({ type: "userMessage", text: "My question" });
         controller.handleMessage({ type: "streamStart" });
         controller.handleMessage({ type: "streamChunk", text: "My answer" });
-        controller.handleMessage({ type: "streamEnd" });
+        controller.handleMessage({ type: "streamEnd", stopReason: "end_turn" });
 
         const block = elements.messagesEl.querySelector(
           ".message.assistant .block-text"
@@ -2562,7 +2562,7 @@ suite("Webview", () => {
           type: "streamChunk",
           text: "Here is [filename](file:///home/fiyqkrc/Documents/project/vscode-acp/src/extension.ts#L10-L20) and [relative](src/extension.ts) and [external](https://github.com) and [anchor](#L10)",
         });
-        controller.handleMessage({ type: "streamEnd" });
+        controller.handleMessage({ type: "streamEnd", stopReason: "end_turn" });
 
         const fileLink = elements.messagesEl.querySelector(
           'a[href^="file://"]'
@@ -2682,12 +2682,12 @@ suite("Webview", () => {
         // First Turn
         controller.handleMessage({ type: "userMessage", text: "Question 1" });
         controller.handleMessage({ type: "streamChunk", text: "Answer 1" });
-        controller.handleMessage({ type: "streamEnd" });
+        controller.handleMessage({ type: "streamEnd", stopReason: "end_turn" });
 
         // Second Turn
         controller.handleMessage({ type: "userMessage", text: "Question 2" });
         controller.handleMessage({ type: "streamChunk", text: "Answer 2" });
-        controller.handleMessage({ type: "streamEnd" });
+        controller.handleMessage({ type: "streamEnd", stopReason: "end_turn" });
 
         const assistantMsgs =
           elements.messagesEl.querySelectorAll(".message.assistant");
@@ -3880,7 +3880,7 @@ suite("Webview", () => {
           text: "Two",
           messageId: "m2",
         });
-        controller.handleMessage({ type: "streamEnd" });
+        controller.handleMessage({ type: "streamEnd", stopReason: "end_turn" });
 
         const msgs = elements.messagesEl.querySelectorAll(".message.assistant");
         assert.strictEqual(msgs.length, 2);
@@ -3987,7 +3987,7 @@ suite("Webview", () => {
       test("unkeyed chunks after streamEnd start a fresh message", () => {
         controller.handleMessage({ type: "streamStart" });
         controller.handleMessage({ type: "streamChunk", text: "First" });
-        controller.handleMessage({ type: "streamEnd" });
+        controller.handleMessage({ type: "streamEnd", stopReason: "end_turn" });
         controller.handleMessage({ type: "streamChunk", text: "Second" });
 
         const msgs = elements.messagesEl.querySelectorAll(".message.assistant");
@@ -4146,7 +4146,7 @@ suite("Webview", () => {
           .getBlockManager()
           .ensureBlock("thought", parentEl, elements.typingIndicatorEl);
         block.appendContent("Thinking...");
-        controller.handleMessage({ type: "streamEnd" });
+        controller.handleMessage({ type: "streamEnd", stopReason: "end_turn" });
         const thoughtEl = elements.messagesEl.querySelector(".agent-thought");
         assert.ok(thoughtEl);
         assert.strictEqual(thoughtEl?.getAttribute("open"), null);
@@ -5297,7 +5297,7 @@ suite("Webview", () => {
       return document.querySelectorAll(".message.elicitation");
     }
 
-    function formRequest(): ExtensionMessage {
+    function formRequest(): ElicitationRequestMessage {
       return {
         type: "elicitationRequest",
         requestId: "elic-1",
@@ -5332,7 +5332,7 @@ suite("Webview", () => {
       };
     }
 
-    function urlRequest(): ExtensionMessage {
+    function urlRequest(): ElicitationRequestMessage {
       return {
         type: "elicitationRequest",
         requestId: "elic-url",

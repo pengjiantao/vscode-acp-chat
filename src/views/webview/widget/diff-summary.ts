@@ -8,18 +8,17 @@
 import { computeLineDiff } from "../../../utils/diff";
 import { escapeHtml } from "../html-utils";
 import { getFileIconHtml } from "../file-icon";
-import type { VsCodeApi } from "../types";
+import type {
+  AcceptAllDiffsMessage,
+  AcceptDiffMessage,
+  DiffChange,
+  ReviewDiffMessage,
+  RollbackAllDiffsMessage,
+  RollbackDiffMessage,
+  VsCodeApi,
+} from "../types";
 import type { StatePersistenceService } from "../state-persistence";
 import type { WebviewContext } from "../context";
-
-/** A single file change entry tracked by the diff summary. */
-export interface DiffChange {
-  path: string;
-  relativePath: string;
-  oldText: string | null;
-  newText: string;
-  status: string;
-}
 
 /** Configuration accepted by the {@link DiffSummary} constructor. */
 export interface DiffSummaryOptions {
@@ -166,21 +165,24 @@ export class DiffSummary {
     // Accept all changes
     const acceptAllBtn = this.container.querySelector(".accept-all");
     acceptAllBtn?.addEventListener("click", () => {
-      this.postWithSession({ type: "acceptAllDiffs" });
-      this.setChanges([]);
+      if (this.postWithSession({ type: "acceptAllDiffs" })) {
+        this.setChanges([]);
+      }
     });
 
     // Discard all changes
     const rollbackAllBtn = this.container.querySelector(".rollback-all");
     rollbackAllBtn?.addEventListener("click", () => {
-      this.postWithSession({ type: "rollbackAllDiffs" });
-      this.setChanges([]);
+      if (this.postWithSession({ type: "rollbackAllDiffs" })) {
+        this.setChanges([]);
+      }
     });
 
     // Per-file review
     this.container.querySelectorAll(".diff-item-btn.review").forEach((btn) => {
       btn.addEventListener("click", () => {
         const path = (btn as HTMLElement).dataset.path;
+        if (!path) return;
         this.postWithSession({ type: "reviewDiff", path });
       });
     });
@@ -189,8 +191,10 @@ export class DiffSummary {
     this.container.querySelectorAll(".diff-item-btn.accept").forEach((btn) => {
       btn.addEventListener("click", () => {
         const path = (btn as HTMLElement).dataset.path;
-        this.postWithSession({ type: "acceptDiff", path });
-        this.setChanges(this.changes.filter((c) => c.path !== path));
+        if (!path) return;
+        if (this.postWithSession({ type: "acceptDiff", path })) {
+          this.setChanges(this.changes.filter((c) => c.path !== path));
+        }
       });
     });
 
@@ -200,24 +204,35 @@ export class DiffSummary {
       .forEach((btn) => {
         btn.addEventListener("click", () => {
           const path = (btn as HTMLElement).dataset.path;
-          this.postWithSession({ type: "rollbackDiff", path });
-          this.setChanges(this.changes.filter((c) => c.path !== path));
+          if (!path) return;
+          if (this.postWithSession({ type: "rollbackDiff", path })) {
+            this.setChanges(this.changes.filter((c) => c.path !== path));
+          }
         });
       });
   }
 
-  private postWithSession(message: Record<string, unknown>): void {
+  /** Posts a diff action; returns false when no active session exists. */
+  private postWithSession(
+    message:
+      | Omit<ReviewDiffMessage, "sessionId" | "agentId">
+      | Omit<AcceptDiffMessage, "sessionId" | "agentId">
+      | Omit<RollbackDiffMessage, "sessionId" | "agentId">
+      | Omit<AcceptAllDiffsMessage, "sessionId" | "agentId">
+      | Omit<RollbackAllDiffsMessage, "sessionId" | "agentId">
+  ): boolean {
     const sessionCtx = this.ctx.getSessionContext?.();
     if (!sessionCtx) {
       console.warn(
         `[DiffSummary] Dropping "${message.type}" without an active session`
       );
-      return;
+      return false;
     }
     this.vscode.postMessage({
       ...message,
       sessionId: sessionCtx.sessionId,
       agentId: sessionCtx.agentId,
     });
+    return true;
   }
 }

@@ -1,8 +1,12 @@
 import { updateContextUsageRing } from "../widget/context-usage";
 import { Dropdown } from "../widget/dropdown";
 import type {
+  ContextUsageMessage,
   DropdownOption,
   ExtensionMessage,
+  GenericConfigOption,
+  SessionMetadataMessage,
+  SessionModelState,
   SessionToolbarElements,
 } from "../types";
 import type { WebviewContext } from "../context";
@@ -98,7 +102,7 @@ export class SessionToolbarComponent implements MessageHandler {
   // Public API
   // -------------------------------------------------------------------
 
-  updateMetadata(msg: ExtensionMessage): void {
+  updateMetadata(msg: SessionMetadataMessage): void {
     const hasModes =
       msg.modes &&
       msg.modes.availableModes &&
@@ -150,7 +154,7 @@ export class SessionToolbarComponent implements MessageHandler {
     this.modelDropdown?.setValue(modelId);
   }
 
-  updateContextUsage(msg: ExtensionMessage): void {
+  updateContextUsage(msg: ContextUsageMessage): void {
     updateContextUsageRing(this.elements.contextUsageRing, {
       used: msg.used,
       size: msg.size,
@@ -200,9 +204,7 @@ export class SessionToolbarComponent implements MessageHandler {
     );
   }
 
-  private updateModelDropdown(
-    modelsMsg: NonNullable<ExtensionMessage["models"]>
-  ): void {
+  private updateModelDropdown(modelsMsg: SessionModelState): void {
     const options: DropdownOption[] = [];
     const availableModels = modelsMsg.availableModels || [];
 
@@ -238,9 +240,7 @@ export class SessionToolbarComponent implements MessageHandler {
     this.modelDropdown?.setOptions(options, modelsMsg.currentModelId);
   }
 
-  private renderGenericConfigOptions(
-    options: NonNullable<ExtensionMessage["genericConfigOptions"]>
-  ): void {
+  private renderGenericConfigOptions(options: GenericConfigOption[]): void {
     const container = this.elements.configOptionsContainer;
     const incomingIds = new Set(options.map((option) => option.id));
 
@@ -281,7 +281,7 @@ export class SessionToolbarComponent implements MessageHandler {
   }
 
   private createGenericConfigOptionElement(
-    option: NonNullable<ExtensionMessage["genericConfigOptions"]>[number],
+    option: GenericConfigOption,
     safeId: string
   ): HTMLElement {
     const { doc } = this.ctx;

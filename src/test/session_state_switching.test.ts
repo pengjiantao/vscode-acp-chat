@@ -200,6 +200,7 @@ suite("Session State Switching Test Suite", () => {
     // 4. Stream ends on background session 1
     await controller.handleMessage({
       type: "streamEnd",
+      stopReason: "end_turn",
       sessionId: "session-1",
     });
 
@@ -278,6 +279,7 @@ suite("Session State Switching Test Suite", () => {
 
     await controller.handleMessage({
       type: "streamEnd",
+      stopReason: "end_turn",
       sessionId: "session-1",
     });
 

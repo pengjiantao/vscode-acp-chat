@@ -1,4 +1,5 @@
 import type { WebviewContext } from "../context";
+import type { ElicitationContentValue } from "../types";
 
 /**
  * Minimal structural view of an ACP elicitation schema (subset of
@@ -41,13 +42,11 @@ type ElicitationPropertySchema = {
   } | null;
 };
 
-type ElicitationContentValue = string | number | boolean | Array<string>;
-
 /** Payload describing a single elicitation request from the agent. */
 export interface ElicitationBlockOptions {
   requestId: string;
   message?: string;
-  mode?: "form" | "url";
+  mode?: "form" | "url" | (string & {});
   schema?: unknown;
   url?: string;
   elicitationId?: string;

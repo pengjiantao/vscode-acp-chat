@@ -1,13 +1,18 @@
-import type {
-  AvailableCommand,
-  ContextUsageUpdate,
-  ExtensionMessage,
-  GenericConfigOption,
-  PlanEntry,
-  SessionModeState,
-  SessionModelState,
-  SessionTab,
+import {
+  type AvailableCommand,
+  type ContextUsageMessage,
+  type ContextUsageUpdate,
+  type DiffChange,
+  type ExtensionMessage,
+  type GenericConfigOption,
+  type PlanEntry,
+  type PlanMessage,
+  type SessionMetadataMessage,
+  type SessionModeState,
+  type SessionModelState,
+  type SessionTab,
 } from "./types";
+import { sessionIdOf, sessionTabFieldsOf } from "./message-utils";
 import type { MessageListSessionState } from "./component/message-list";
 
 export interface SessionData {
@@ -27,18 +32,12 @@ export interface SessionData {
   commands: AvailableCommand[];
   contextUsage: ContextUsageUpdate | null;
   plan: { entries: PlanEntry[] } | null;
-  diffChanges: Array<{
-    path: string;
-    relativePath: string;
-    oldText: string | null;
-    newText: string;
-    status: string;
-  }>;
+  diffChanges: DiffChange[];
   messageListState?: MessageListSessionState;
   inputState?: { html: string };
-  metadataMsg?: ExtensionMessage;
-  contextUsageMsg?: ExtensionMessage;
-  planMsg?: ExtensionMessage;
+  metadataMsg?: SessionMetadataMessage;
+  contextUsageMsg?: ContextUsageMessage;
+  planMsg?: PlanMessage;
 }
 
 export type SessionChangeCallback = (
@@ -295,7 +294,7 @@ export class SessionStore {
       return { targetSessionId: target, changedKeys: [] };
     }
 
-    const targetSessionId = msg.sessionId || this.activeSessionId || null;
+    const targetSessionId = sessionIdOf(msg) || this.activeSessionId || null;
     const changedKeys: string[] = [];
 
     if (!targetSessionId) {
@@ -312,14 +311,15 @@ export class SessionStore {
       const defaultAgentId = this.activeSessionId
         ? this.sessions.get(this.activeSessionId)?.agentId || "unknown"
         : "unknown";
+      const tab = sessionTabFieldsOf(msg);
       session = this.getOrCreate({
         sessionId: targetSessionId,
-        agentId: msg.agentId || defaultAgentId,
-        agentName: msg.agentName || msg.agentId || "Agent",
-        title: msg.title || "New Chat",
+        agentId: tab.agentId || defaultAgentId,
+        agentName: tab.agentName || tab.agentId || "Agent",
+        title: tab.title || "New Chat",
         isGenerating: msg.type === "streamStart",
-        isLoading: msg.isLoading,
-        loadingTitle: msg.loadingTitle,
+        isLoading: tab.isLoading,
+        loadingTitle: tab.loadingTitle,
       });
       changedKeys.push("created");
     }

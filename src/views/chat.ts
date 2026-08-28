@@ -28,13 +28,23 @@ import {
   type RequestPermissionRequest,
   type RequestPermissionResponse,
   type ToolCall,
+  type ToolCallContent,
   type ToolCallUpdate,
   type CreateElicitationRequest,
   type CreateElicitationResponse,
   type CompleteElicitationNotification,
   type PlanEntry,
 } from "@agentclientprotocol/sdk";
-import type { SessionTab } from "./webview/types";
+import type {
+  ExtensionMessage,
+  FileLineRange,
+  Mention,
+  OpenFileMessage,
+  SessionTab,
+  ToolCallContentItem,
+  ToolCallRawInput,
+  WebviewMessage,
+} from "./webview/types";
 
 const SELECTED_AGENT_KEY = "vscode-acp-chat.selectedAgent";
 const AGENT_PREFS_KEY = "vscode-acp-chat.agentPreferences.v1";
@@ -49,59 +59,22 @@ interface AgentPreference {
 
 type AgentPreferences = Record<string, AgentPreference>;
 
-interface WebviewMessage {
-  type:
-    | "sendMessage"
-    | "ready"
-    | "selectMode"
-    | "selectModel"
-    | "selectConfigOption"
-    | "searchFiles"
-    | "openFile"
-    | "permissionResponse"
-    | "elicitationResponse"
-    | "stop"
-    | "reviewDiff"
-    | "acceptDiff"
-    | "rollbackDiff"
-    | "acceptAllDiffs"
-    | "rollbackAllDiffs"
-    | "toggleModelStar"
-    | "switchSession"
-    | "closeSession"
-    | "showOpenSessions";
-  text?: string;
-  modeId?: string;
-  modelId?: string;
-  configId?: string;
-  value?: string;
-  isStarred?: boolean;
-  images?: string[];
-  mentions?: Array<{
-    name: string;
-    path?: string;
-    type?: "file" | "folder" | "selection" | "terminal" | "image";
-    content?: string;
-    range?: { startLine: number; endLine: number };
-    dataUrl?: string;
-  }>;
-  path?: string;
-  href?: string;
-  range?: { startLine: number; endLine: number };
-  requestId?: string;
-  outcome?: { outcome: "selected" | "cancelled"; optionId?: string };
-  elicitationAction?: "accept" | "decline" | "cancel";
-  elicitationContent?: Record<
-    string,
-    string | number | boolean | Array<string>
-  >;
-  elicitationId?: string;
-  checkExists?: boolean;
-  sessionId?: string;
-  agentId?: string;
+/** SDK tool input is opaque; surface it to the webview as-is. */
+function toToolCallRawInput(value: unknown): ToolCallRawInput | undefined {
+  return value as ToolCallRawInput | undefined;
 }
 
-type FileLineRange = { startLine: number; endLine: number };
+/** Keep only the content items the webview knows how to render. */
+function toToolCallContent(
+  content: ToolCallContent[] | undefined
+): ToolCallContentItem[] | undefined {
+  if (!content) return undefined;
+  return content.flatMap((item) =>
+    item.type === "content" || item.type === "diff" || item.type === "terminal"
+      ? [item as unknown as ToolCallContentItem]
+      : []
+  );
+}
 
 function parseFileLineRange(value: string): FileLineRange | undefined {
   const match = value.match(/^L?(\d+)(?:-L?(\d+))?$/);
@@ -131,7 +104,7 @@ export interface SelectionMention {
   name: string;
   path?: string;
   content: string;
-  range?: { startLine: number; endLine: number };
+  range?: FileLineRange;
 }
 
 type FinalToolCallUpdate = (ToolCall | ToolCallUpdate) & {
@@ -156,8 +129,8 @@ interface ToolCallState {
   content?: ToolCall["content"];
   locations?: ToolCall["locations"];
   baseContent?: Promise<string | undefined>;
-  agentId?: string;
-  sessionId?: string;
+  agentId: string;
+  sessionId: string;
 }
 
 /** A plan tracked per session. `planId: null` marks the legacy snapshot (no id). */
@@ -402,6 +375,9 @@ export class ChatViewProvider
     webviewView.webview.html = this.getHtmlContent(webviewView.webview);
 
     webviewView.webview.onDidReceiveMessage(async (message: WebviewMessage) => {
+      // Messages cross the webview sandbox boundary; the union type is an
+      // idealization, so the runtime guards in each case stay even where the
+      // type marks fields required.
       switch (message.type) {
         case "ready": {
           if (this.openSessions.size === 0) {
@@ -634,6 +610,14 @@ export class ChatViewProvider
           if (message.sessionId) {
             await this.diffManager.rollbackAll(message.sessionId);
           }
+          break;
+        }
+
+        default: {
+          // Exhaustiveness: a new WebviewMessage variant without a case here
+          // is a compile error instead of a silently dropped message.
+          const _exhaustive: never = message;
+          void _exhaustive;
           break;
         }
       }
@@ -1488,7 +1472,7 @@ export class ChatViewProvider
           title: state.title,
           kind: state.kind,
           rawInput: state.rawInput,
-          content: state.content,
+          content: toToolCallContent(state.content),
         });
       }
     }
@@ -1565,9 +1549,9 @@ export class ChatViewProvider
           status: update.status,
           title: update.title || state?.title,
           kind: update.kind || state?.kind,
-          rawInput: update.rawInput || state?.rawInput,
+          rawInput: toToolCallRawInput(update.rawInput || state?.rawInput),
           rawOutput: update.rawOutput,
-          content: update.content || state?.content,
+          content: toToolCallContent(update.content || state?.content),
           terminalOutput,
         });
       } else {
@@ -1578,7 +1562,7 @@ export class ChatViewProvider
           name: update.title || "Tool",
           toolCallId: update.toolCallId,
           kind: update.kind,
-          rawInput: update.rawInput,
+          rawInput: toToolCallRawInput(update.rawInput),
         });
       }
     } else if (update.sessionUpdate === "tool_call_update") {
@@ -1599,9 +1583,9 @@ export class ChatViewProvider
           status: update.status,
           title: update.title || state?.title,
           kind: update.kind || state?.kind,
-          rawInput: update.rawInput || state?.rawInput,
+          rawInput: toToolCallRawInput(update.rawInput || state?.rawInput),
           rawOutput: update.rawOutput,
-          content: update.content || state?.content,
+          content: toToolCallContent(update.content || state?.content),
           terminalOutput,
         });
       }
@@ -1741,14 +1725,7 @@ export class ChatViewProvider
     sessionId: string,
     text: string,
     images: string[] = [],
-    mentions: Array<{
-      name: string;
-      path?: string;
-      type?: "file" | "folder" | "selection" | "terminal" | "image";
-      content?: string;
-      range?: { startLine: number; endLine: number };
-      dataUrl?: string;
-    }> = []
+    mentions: Mention[] = []
   ): Promise<void> {
     const cwd = getWorkspaceRoot();
     const client = await this.agentPool.getClient(agentId, cwd);
@@ -1899,7 +1876,7 @@ export class ChatViewProvider
       sessionId,
       used: usage ? usage.used : null,
       size: usage ? usage.size : null,
-      cost: usage ? usage.cost : null,
+      cost: usage?.cost ?? null,
     });
   }
 
@@ -2218,7 +2195,10 @@ export class ChatViewProvider
         ...(params.mode === "form"
           ? { schema: params.requestedSchema }
           : params.mode === "url"
-            ? { url: params.url, elicitationId: params.elicitationId }
+            ? {
+                url: String(params.url),
+                elicitationId: String(params.elicitationId),
+              }
             : {}),
       });
     });
@@ -2317,11 +2297,11 @@ export class ChatViewProvider
     }
   }
 
-  private async handleOpenFile(message: WebviewMessage): Promise<void> {
+  private async handleOpenFile(message: OpenFileMessage): Promise<void> {
     let uri: vscode.Uri | undefined;
-    let range: { startLine: number; endLine: number } | undefined;
+    let range: FileLineRange | undefined;
 
-    if (message.href) {
+    if ("href" in message && message.href) {
       try {
         const decoded = decodeURIComponent(message.href);
         let target = decoded;
@@ -2351,7 +2331,7 @@ export class ChatViewProvider
           err
         );
       }
-    } else if (message.path) {
+    } else if ("path" in message && message.path) {
       const decoded = decodeURIComponent(message.path);
       let target = decoded;
       const parsed = splitTrailingLineSuffix(target);
@@ -2367,7 +2347,7 @@ export class ChatViewProvider
     }
 
     if (uri) {
-      if (message.checkExists) {
+      if ("checkExists" in message && message.checkExists) {
         try {
           await vscode.workspace.fs.stat(uri);
         } catch {
@@ -2559,7 +2539,7 @@ export class ChatViewProvider
     });
   }
 
-  private postMessage(message: unknown): void {
+  private postMessage(message: ExtensionMessage): void {
     this.webviewPostNotifier.enqueue(async () => {
       try {
         await this.view?.webview.postMessage(message);

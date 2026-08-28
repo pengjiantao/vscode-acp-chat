@@ -2,6 +2,7 @@ import { DiffSummary } from "../widget/diff-summary";
 import { PlanView } from "../widget/plan-view";
 import type {
   AuxiliaryPanelElements,
+  DiffChange,
   ExtensionMessage,
   PlanEntry,
 } from "../types";
@@ -89,7 +90,7 @@ export class AuxiliaryPanelsComponent implements MessageHandler {
     this.diffSummary?.clear();
   }
 
-  setDiffChanges(changes: NonNullable<ExtensionMessage["changes"]>): void {
+  setDiffChanges(changes: DiffChange[]): void {
     this.diffSummary?.setChanges(changes);
   }
 }

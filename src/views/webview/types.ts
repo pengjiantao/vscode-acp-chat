@@ -12,7 +12,7 @@
 
 /** Proxy object returned by `acquireVsCodeApi()` inside the webview. */
 export interface VsCodeApi {
-  postMessage(message: unknown): void;
+  postMessage(message: WebviewMessage): void;
   getState<T>(): T | undefined;
   setState<T>(state: T): T;
 }
@@ -68,14 +68,7 @@ export interface ToolCallSummary {
   kind?: ToolKind;
   status: string;
   locations?: ToolCallLocation[];
-  rawInput?: {
-    command?: string;
-    description?: string;
-    path?: string;
-    cwd?: string;
-    args?: string[];
-    [key: string]: unknown;
-  };
+  rawInput?: ToolCallRawInput;
   rawOutput?: unknown;
   content?: ToolCallContentItem[];
   duration?: number;
@@ -114,7 +107,7 @@ export interface WebviewState {
 export interface AvailableCommand {
   name: string;
   description?: string;
-  input?: { hint?: string };
+  input?: { hint?: string } | null;
 }
 
 /** Single entry in the agent's execution plan. */
@@ -128,13 +121,19 @@ export interface PlanEntry {
 // @-mention
 // ---------------------------------------------------------------------------
 
+/** Line range inside a file, used by `@`-mention chips and `openFile` links. */
+export interface FileLineRange {
+  startLine: number;
+  endLine: number;
+}
+
 /** An @-mention inserted into the input via autocomplete or paste. */
 export interface Mention {
   name: string;
   path?: string;
   type?: "file" | "folder" | "selection" | "terminal" | "image";
   content?: string;
-  range?: { startLine: number; endLine: number };
+  range?: FileLineRange;
   dataUrl?: string; // For images
 }
 
@@ -161,137 +160,569 @@ export interface SessionTab {
 // Extension → webview message
 // ---------------------------------------------------------------------------
 
-/**
- * Union of all message shapes the extension host may post to the webview.
- * The `type` field discriminates the variant.
- */
-export interface ExtensionMessage {
-  type: string;
-  text?: string;
-  html?: string;
-  state?: string;
-  modeId?: string;
-  modelId?: string;
-  configId?: string;
-  value?: string;
+// ---------------------------------------------------------------------------
+// Extension → webview message
+// ---------------------------------------------------------------------------
+
+/** One selectable mode advertised by the agent. */
+export interface ModeOption {
+  id: string;
+  name: string;
+  description?: string | null;
+}
+
+/** One selectable model advertised by the agent. */
+export interface ModelOption {
+  modelId: string;
+  name: string;
+  description?: string | null;
+}
+
+/** State of the agent's mode list for a session. */
+export type SessionModeState = {
+  availableModes: ModeOption[];
+  currentModeId: string;
+  name?: string | null;
+  description?: string | null;
+};
+
+/** State of the agent's model list for a session. */
+export type SessionModelState = {
+  availableModels: ModelOption[];
+  currentModelId: string;
+  name?: string | null;
+  description?: string | null;
+};
+
+/** A single generic configuration option rendered in the session toolbar. */
+export interface GenericConfigOption {
+  id: string;
+  name: string;
+  category: string | null;
+  description?: string | null;
+  options: Array<{
+    value: string;
+    name: string;
+    description?: string | null;
+  }>;
+  currentValue: string;
+}
+
+/** A file change entry carried by `diffSummary`. */
+export interface DiffChange {
+  path: string;
+  relativePath: string;
+  oldText: string | null;
+  newText: string;
+  status: string;
+}
+
+/** A workspace file/folder hit from `searchFiles`. */
+export interface FileSearchResult {
+  name: string;
+  path: string;
+  dir: string;
+  type: "file" | "folder";
+  fsPath: string;
+}
+
+/** Raw tool input echoed back to the webview for tool-call rendering. */
+export interface ToolCallRawInput {
+  command?: string;
+  description?: string;
+  path?: string;
+  cwd?: string;
+  args?: string[];
+  [key: string]: unknown;
+}
+
+/** A selectable option advertised by a `permissionRequest`. */
+export interface PermissionOption {
+  optionId: string;
+  kind: string;
+  name: string;
+}
+
+/** The tool call a `permissionRequest` asks permission for. */
+export interface PermissionToolCall {
+  kind: string;
+  title: string;
+  description?: string;
+}
+
+export interface ConnectionStateMessage {
+  type: "connectionState";
+  state: "disconnected" | "connecting" | "connected" | "error";
+  agentId?: string;
+}
+
+export interface AllSessionsMessage {
+  type: "allSessions";
+  sessions: SessionTab[];
+  activeSessionId: string | null;
+}
+
+export interface ActiveSessionChangedMessage {
+  type: "activeSessionChanged";
+  sessionId: string;
+}
+
+export interface SessionCreatedMessage {
+  type: "sessionCreated";
+  session: SessionTab;
+}
+
+export interface SessionIdChangedMessage {
+  type: "sessionIdChanged";
+  oldSessionId: string;
+  newSessionId: string;
+  session: SessionTab;
+}
+
+export interface SessionClosedMessage {
+  type: "sessionClosed";
   sessionId?: string;
-  oldSessionId?: string;
-  newSessionId?: string;
-  sourceSessionId?: string;
-  targetSessionId?: string;
+  agentId?: string;
+}
+
+export interface SessionUpdatedMessage {
+  type: "sessionUpdated";
+  sessionId?: string;
   agentId?: string;
   agentName?: string;
+  title?: string;
+  newSession?: boolean;
+  isLoading?: boolean;
+}
+
+export interface SessionLoadedMessage {
+  type: "sessionLoaded";
+  sessionId?: string;
+  agentId?: string;
+}
+
+export interface SessionLoadFailedMessage {
+  type: "sessionLoadFailed";
+  sessionId?: string;
+  error: string;
+  agentId?: string;
+}
+
+export interface SessionClearMessage {
+  type: "sessionClear";
+  sessionId: string;
   isLoading?: boolean;
   loadingTitle?: string;
-  error?: string;
-  sessions?: SessionTab[];
-  activeSessionId?: string | null;
-  session?: SessionTab;
-  newSession?: boolean;
-  modes?: {
-    availableModes: Array<{
-      id: string;
-      name: string;
-      description?: string | null;
-    }>;
-    currentModeId: string;
-    name?: string | null;
-    description?: string | null;
-  } | null;
-  models?: {
-    availableModels: Array<{
-      modelId: string;
-      name: string;
-      description?: string | null;
-    }>;
-    currentModelId: string;
-    name?: string | null;
-    description?: string | null;
-  } | null;
-  genericConfigOptions?: Array<{
-    id: string;
-    name: string;
-    category: string | null;
-    description?: string | null;
-    options: Array<{
-      value: string;
-      name: string;
-      description?: string | null;
-    }>;
-    currentValue: string;
-  }>;
-  commands?: AvailableCommand[] | null;
-  starredModels?: string[];
-  toolCallId?: string;
+}
+
+export interface SessionCopyMessage {
+  type: "sessionCopy";
+  sourceSessionId: string;
+  targetSessionId: string;
+  agentId?: string;
+  agentName?: string;
+}
+
+export interface StreamStartMessage {
+  type: "streamStart";
+  agentId?: string;
+  sessionId?: string;
+}
+
+export interface StreamChunkMessage {
+  type: "streamChunk";
+  agentId?: string;
+  sessionId?: string;
+  text: string;
   /** ACP `messageId` the chunk belongs to. A change signals a new assistant message. */
   messageId?: string | null;
-  name?: string;
+}
+
+export interface ThoughtChunkMessage {
+  type: "thoughtChunk";
+  agentId?: string;
+  sessionId?: string;
+  text: string;
+  messageId?: string | null;
+}
+
+export interface StreamEndMessage {
+  type: "streamEnd";
+  /** Why the stream ended (e.g. `end_turn`, `error`, `cancelled`). */
+  stopReason?: string;
+  sessionId?: string;
+  agentId?: string;
+}
+
+export interface UserMessageMessage {
+  type: "userMessage";
+  sessionId?: string;
+  text: string;
+  mentions?: Mention[];
+  agentId?: string;
+  images?: string[];
+}
+
+export interface ToolCallStartMessage {
+  type: "toolCallStart";
+  agentId?: string;
+  sessionId?: string;
+  name: string;
+  toolCallId: string;
+  kind?: string;
+  rawInput?: ToolCallRawInput;
+}
+
+export interface ToolCallCompleteMessage {
+  type: "toolCallComplete";
+  agentId?: string;
+  sessionId?: string;
+  toolCallId: string;
+  status: string;
   title?: string;
-  kind?: ToolKind;
-  content?: ToolCallContentItem[];
-  rawInput?: {
-    command?: string;
-    description?: string;
-    path?: string;
-    cwd?: string;
-    args?: string[];
-    [key: string]: unknown;
-  };
+  kind?: string;
+  rawInput?: ToolCallRawInput;
   rawOutput?: unknown;
-  status?: string;
+  content?: ToolCallContentItem[];
   terminalOutput?: string;
-  results?: Array<{
-    name: string;
-    path: string;
-    dir: string;
-    type: "file" | "folder";
-    fsPath: string;
-  }>;
-  mention?: Mention;
-  plan?: { entries: PlanEntry[]; planId?: string | null };
-  requestId?: string;
-  toolCall?: {
-    kind?: string;
-    title?: string;
-    description?: string;
-  };
-  options?: Array<{
-    optionId: string;
-    kind: string;
-    name: string;
-  }>;
   locations?: ToolCallLocation[];
   duration?: number;
-  images?: string[];
-  mentions?: Mention[];
-  changes?: Array<{
-    path: string;
-    relativePath: string;
-    oldText: string | null;
-    newText: string;
-    status: string;
-  }>;
-  used?: number | null;
-  size?: number | null;
-  cost?: { amount: number; currency: string } | null;
-  /** Elicitation (agent → user question) payloads. */
-  message?: string;
-  mode?: "form" | "url";
+}
+
+export interface ModeUpdateMessage {
+  type: "modeUpdate";
+  agentId?: string;
+  sessionId?: string;
+  modeId: string;
+}
+
+export interface AvailableCommandsMessage {
+  type: "availableCommands";
+  agentId?: string;
+  sessionId?: string;
+  commands: AvailableCommand[];
+}
+
+export interface PlanMessage {
+  type: "plan";
+  agentId?: string;
+  sessionId?: string;
+  plan: { entries: PlanEntry[]; planId?: string | null };
+}
+
+export interface PlanCompleteMessage {
+  type: "planComplete";
+  agentId?: string;
+  sessionId?: string;
+}
+
+export interface DiffSummaryMessage {
+  type: "diffSummary";
+  sessionId?: string;
+  changes: DiffChange[];
+}
+
+export interface SessionMetadataMessage {
+  type: "sessionMetadata";
+  agentId?: string;
+  sessionId?: string;
+  modes: SessionModeState | null;
+  models: SessionModelState | null;
+  genericConfigOptions?: GenericConfigOption[];
+  commands?: AvailableCommand[] | null;
+  starredModels?: string[];
+}
+
+export interface ContextUsageMessage {
+  type: "contextUsage";
+  agentId?: string;
+  sessionId?: string;
+  used: number | null;
+  size: number | null;
+  cost: { amount: number; currency: string } | null;
+}
+
+export interface ErrorMessage {
+  type: "error";
+  text: string;
+  agentId?: string;
+  sessionId?: string;
+}
+
+export interface AgentErrorMessage {
+  type: "agentError";
+  agentId: string;
+  text: string;
+  sessionId?: string;
+}
+
+export interface ChatClearedMessage {
+  type: "chatCleared";
+  sessionId?: string;
+}
+
+export interface FileSearchResultsMessage {
+  type: "fileSearchResults";
+  results: FileSearchResult[];
+}
+
+export interface AddMentionMessage {
+  type: "addMention";
+  mention: Mention;
+  sessionId?: string;
+}
+
+export interface PermissionRequestMessage {
+  type: "permissionRequest";
+  agentId?: string;
+  sessionId?: string;
+  requestId: string;
+  toolCallId: string;
+  toolCall: PermissionToolCall;
+  options: PermissionOption[];
+}
+
+export interface PermissionClearedMessage {
+  type: "permissionCleared";
+  sessionId?: string;
+}
+
+export interface ElicitationRequestMessage {
+  type: "elicitationRequest";
+  agentId?: string;
+  sessionId?: string;
+  requestId: string;
+  message: string;
+  /** `form` and `url` are the known shapes; agents may send custom modes. */
+  mode: "form" | "url" | (string & {});
   schema?: unknown;
   url?: string;
   elicitationId?: string;
 }
 
-export type SessionModeState = ExtensionMessage["modes"];
-export type SessionModelState = ExtensionMessage["models"];
-export type GenericConfigOption = NonNullable<
-  ExtensionMessage["genericConfigOptions"]
->[number];
+export interface ElicitationCompleteMessage {
+  type: "elicitationComplete";
+  elicitationId: string;
+}
+
+export interface ElicitationClearedMessage {
+  type: "elicitationCleared";
+  sessionId?: string;
+}
+
+/**
+ * Union of all message shapes the extension host may post to the webview.
+ * The `type` field discriminates the variant, so host senders get
+ * exact-field checking and webview handlers narrow per case.
+ */
+export type ExtensionMessage =
+  | ConnectionStateMessage
+  | AllSessionsMessage
+  | ActiveSessionChangedMessage
+  | SessionCreatedMessage
+  | SessionIdChangedMessage
+  | SessionClosedMessage
+  | SessionUpdatedMessage
+  | SessionLoadedMessage
+  | SessionLoadFailedMessage
+  | SessionClearMessage
+  | SessionCopyMessage
+  | StreamStartMessage
+  | StreamChunkMessage
+  | ThoughtChunkMessage
+  | StreamEndMessage
+  | UserMessageMessage
+  | ToolCallStartMessage
+  | ToolCallCompleteMessage
+  | ModeUpdateMessage
+  | AvailableCommandsMessage
+  | PlanMessage
+  | PlanCompleteMessage
+  | DiffSummaryMessage
+  | SessionMetadataMessage
+  | ContextUsageMessage
+  | ErrorMessage
+  | AgentErrorMessage
+  | ChatClearedMessage
+  | FileSearchResultsMessage
+  | AddMentionMessage
+  | PermissionRequestMessage
+  | PermissionClearedMessage
+  | ElicitationRequestMessage
+  | ElicitationCompleteMessage
+  | ElicitationClearedMessage;
+
 export interface ContextUsageUpdate {
   used: number;
   size: number;
   cost?: { amount: number; currency: string } | null;
 }
+
+// ---------------------------------------------------------------------------
+// Webview → extension message
+// ---------------------------------------------------------------------------
+
+/** User decision on a pending permission request. */
+export type PermissionOutcome =
+  { outcome: "selected"; optionId: string } | { outcome: "cancelled" };
+
+/** User decision on a pending elicitation request. */
+export type ElicitationAction = "accept" | "decline" | "cancel";
+
+/** A single field value collected from an elicitation form. */
+export type ElicitationContentValue = string | number | boolean | Array<string>;
+
+export interface SendMessageMessage {
+  type: "sendMessage";
+  text: string;
+  images: string[];
+  mentions: Mention[];
+  sessionId: string;
+  agentId: string;
+}
+
+export interface ReadyMessage {
+  type: "ready";
+}
+
+export interface SelectModeMessage {
+  type: "selectMode";
+  modeId: string;
+  sessionId: string;
+  agentId: string;
+}
+
+export interface SelectModelMessage {
+  type: "selectModel";
+  modelId: string;
+  sessionId: string;
+  agentId: string;
+}
+
+export interface SelectConfigOptionMessage {
+  type: "selectConfigOption";
+  configId: string;
+  value: string;
+  sessionId: string;
+  agentId: string;
+}
+
+export interface SearchFilesMessage {
+  type: "searchFiles";
+  text: string;
+}
+
+/** `openFile` posts either an `href` or a workspace `path`. */
+export type OpenFileMessage =
+  | { type: "openFile"; href: string }
+  | {
+      type: "openFile";
+      path: string;
+      range?: FileLineRange;
+      checkExists?: boolean;
+    };
+
+export interface PermissionResponseMessage {
+  type: "permissionResponse";
+  requestId: string;
+  outcome: PermissionOutcome;
+}
+
+export interface ElicitationResponseMessage {
+  type: "elicitationResponse";
+  requestId: string;
+  elicitationAction: ElicitationAction;
+  elicitationContent?: Record<string, ElicitationContentValue>;
+}
+
+export interface StopMessage {
+  type: "stop";
+  sessionId: string;
+  agentId: string;
+}
+
+export interface ReviewDiffMessage {
+  type: "reviewDiff";
+  path: string;
+  sessionId: string;
+  agentId: string;
+}
+
+export interface AcceptDiffMessage {
+  type: "acceptDiff";
+  path: string;
+  sessionId: string;
+  agentId: string;
+}
+
+export interface RollbackDiffMessage {
+  type: "rollbackDiff";
+  path: string;
+  sessionId: string;
+  agentId: string;
+}
+
+export interface AcceptAllDiffsMessage {
+  type: "acceptAllDiffs";
+  sessionId: string;
+  agentId: string;
+}
+
+export interface RollbackAllDiffsMessage {
+  type: "rollbackAllDiffs";
+  sessionId: string;
+  agentId: string;
+}
+
+export interface ToggleModelStarMessage {
+  type: "toggleModelStar";
+  modelId: string;
+  isStarred: boolean;
+  sessionId: string;
+  agentId: string;
+}
+
+export interface SwitchSessionMessage {
+  type: "switchSession";
+  sessionId: string;
+  agentId: string;
+}
+
+export interface CloseSessionMessage {
+  type: "closeSession";
+  sessionId: string;
+  agentId: string;
+}
+
+export interface ShowOpenSessionsMessage {
+  type: "showOpenSessions";
+}
+
+/**
+ * Union of all message shapes the webview may post to the extension host.
+ * The `type` field discriminates the variant, so senders get exact-field
+ * checking and the host's `onDidReceiveMessage` switch narrows per case.
+ */
+export type WebviewMessage =
+  | SendMessageMessage
+  | ReadyMessage
+  | SelectModeMessage
+  | SelectModelMessage
+  | SelectConfigOptionMessage
+  | SearchFilesMessage
+  | OpenFileMessage
+  | PermissionResponseMessage
+  | ElicitationResponseMessage
+  | StopMessage
+  | ReviewDiffMessage
+  | AcceptDiffMessage
+  | RollbackDiffMessage
+  | AcceptAllDiffsMessage
+  | RollbackAllDiffsMessage
+  | ToggleModelStarMessage
+  | SwitchSessionMessage
+  | CloseSessionMessage
+  | ShowOpenSessionsMessage;
 
 // ---------------------------------------------------------------------------
 // Internal webview events (EventBus)
