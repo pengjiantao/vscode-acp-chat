@@ -584,6 +584,106 @@ suite("Webview", () => {
       assert.ok(html.includes('<div class="io-block">'));
       assert.ok(html.includes("Running unit tests"));
     });
+
+    test("edit tool: does not duplicate output when both content and terminalOutput are provided", () => {
+      const html = renderToolDetails({
+        toolCallId: "tool-edit-1",
+        title: "Edit: /src/file.ts",
+        kind: "edit",
+        status: "completed",
+        content: [
+          {
+            type: "content",
+            content: {
+              type: "text",
+              text: "Successfully edited file: /src/file.ts",
+            },
+          },
+        ],
+        terminalOutput: "Successfully edited file: /src/file.ts",
+        rawOutput: "Successfully edited file: /src/file.ts",
+      });
+
+      assert.ok(html.includes("Successfully edited file: /src/file.ts"));
+      // Should only contain one instance of the code-block-wrapper
+      const matches = html.match(/class="code-block-wrapper"/g);
+      assert.strictEqual(matches ? matches.length : 0, 1);
+    });
+
+    test("edit tool: falls back to terminalOutput or rawOutput when content text is absent", () => {
+      const html = renderToolDetails({
+        toolCallId: "tool-edit-2",
+        title: "Edit: /src/file.ts",
+        kind: "edit",
+        status: "completed",
+        terminalOutput: "Successfully edited file via fallback",
+      });
+
+      assert.ok(html.includes("Successfully edited file via fallback"));
+      const matches = html.match(/class="code-block-wrapper"/g);
+      assert.strictEqual(matches ? matches.length : 0, 1);
+    });
+
+    test("renders rawOutput as beautified JSON when arbitrary object is provided", () => {
+      const html = renderToolDetails({
+        toolCallId: "tool-json-1",
+        title: "custom tool",
+        kind: "other",
+        status: "completed",
+        rawOutput: { success: true, count: 42, items: ["foo", "bar"] },
+      });
+
+      assert.ok(html.includes("&quot;success&quot;: true"));
+      assert.ok(html.includes("&quot;count&quot;: 42"));
+      assert.ok(html.includes("&quot;foo&quot;"));
+    });
+
+    test("edit tool: renders rawOutput as beautified JSON fallback when arbitrary object is provided", () => {
+      const html = renderToolDetails({
+        toolCallId: "tool-edit-json",
+        title: "Edit: /src/file.ts",
+        kind: "edit",
+        status: "completed",
+        rawOutput: { modified: true, linesChanged: 10 },
+      });
+
+      assert.ok(html.includes("&quot;modified&quot;: true"));
+      assert.ok(html.includes("&quot;linesChanged&quot;: 10"));
+      const matches = html.match(/class="code-block-wrapper"/g);
+      assert.strictEqual(matches ? matches.length : 0, 1);
+    });
+
+    test("renders rawOutput with formatted_output field when present", () => {
+      const html = renderToolDetails({
+        toolCallId: "tool-formatted",
+        title: "test tool",
+        kind: "other",
+        status: "completed",
+        rawOutput: { formatted_output: "Formatted output text" },
+      });
+
+      assert.ok(html.includes("Formatted output text"));
+    });
+
+    test("renders scalar rawOutput (number and boolean)", () => {
+      const htmlNumber = renderToolDetails({
+        toolCallId: "tool-num",
+        title: "count tool",
+        kind: "other",
+        status: "completed",
+        rawOutput: 12345,
+      });
+      assert.ok(htmlNumber.includes("12345"));
+
+      const htmlBool = renderToolDetails({
+        toolCallId: "tool-bool",
+        title: "check tool",
+        kind: "other",
+        status: "completed",
+        rawOutput: false,
+      });
+      assert.ok(htmlBool.includes("false"));
+    });
   });
 
   suite("TooltipManager", () => {

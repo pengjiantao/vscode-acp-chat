@@ -76,7 +76,7 @@ export interface ToolCallSummary {
     args?: string[];
     [key: string]: unknown;
   };
-  rawOutput?: { output?: string; text?: string } | string;
+  rawOutput?: unknown;
   content?: ToolCallContentItem[];
   duration?: number;
   terminalOutput?: string;
@@ -237,7 +237,7 @@ export interface ExtensionMessage {
     args?: string[];
     [key: string]: unknown;
   };
-  rawOutput?: { output?: string; text?: string } | string;
+  rawOutput?: unknown;
   status?: string;
   terminalOutput?: string;
   results?: Array<{

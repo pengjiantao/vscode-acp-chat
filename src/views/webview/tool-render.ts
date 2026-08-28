@@ -258,12 +258,8 @@ function renderExecuteDetails(info: ToolCallSummary): string {
   if (terminalOutput) {
     outputText = terminalOutput;
     isTerminal = hasAnsiCodes(outputText);
-  } else if (typeof rawOutput === "string") {
-    outputText = rawOutput;
-  } else if (rawOutput?.output) {
-    outputText = String(rawOutput.output);
-  } else if (rawOutput?.text) {
-    outputText = String(rawOutput.text);
+  } else {
+    outputText = extractRawOutputText(rawOutput);
   }
 
   const hasInput = command || otherInputEntries.length > 0;
@@ -397,16 +393,7 @@ const BaseRenderer: ToolRenderer = {
     }
 
     if (!hasOutput) {
-      let output = "";
-      if (terminalOutput) {
-        output = terminalOutput;
-      } else if (typeof rawOutput === "string") {
-        output = rawOutput;
-      } else if (rawOutput?.output) {
-        output = String(rawOutput.output);
-      } else if (rawOutput?.text) {
-        output = String(rawOutput.text);
-      }
+      const output = terminalOutput || extractRawOutputText(rawOutput);
 
       if (output) {
         const hasAnsi = hasAnsiCodes(output);
@@ -429,20 +416,23 @@ function renderFileEditDetails(info: ToolCallSummary): string {
     return renderDiff(diffItem.path, diffItem.oldText, diffItem.newText);
   }
   let html = '<div class="tool-details-panel">';
+  let hasOutput = false;
   if (info.content) {
     for (const item of info.content) {
       if (item.type === "content" && item.content?.text) {
         html += `<div class="code-block-wrapper"><pre class="tool-output">${escapeHtml(item.content.text)}</pre></div>`;
+        hasOutput = true;
       }
     }
   }
-  if (info.terminalOutput) {
-    const hasAnsi = hasAnsiCodes(info.terminalOutput);
-    const outputHtml = hasAnsi
-      ? ansiToHtml(info.terminalOutput)
-      : escapeHtml(info.terminalOutput);
-    const terminalClass = hasAnsi ? " terminal" : "";
-    html += `<div class="code-block-wrapper"><pre class="tool-output${terminalClass}">${outputHtml}</pre></div>`;
+  if (!hasOutput) {
+    const output = info.terminalOutput || extractRawOutputText(info.rawOutput);
+    if (output) {
+      const hasAnsi = hasAnsiCodes(output);
+      const outputHtml = hasAnsi ? ansiToHtml(output) : escapeHtml(output);
+      const terminalClass = hasAnsi ? " terminal" : "";
+      html += `<div class="code-block-wrapper"><pre class="tool-output${terminalClass}">${outputHtml}</pre></div>`;
+    }
   }
   html += "</div>";
   return html;
@@ -522,4 +512,26 @@ function formatValueForDisplay(value: unknown): string {
     }
   }
   return String(value);
+}
+
+function extractRawOutputText(rawOutput: unknown): string {
+  if (rawOutput === undefined || rawOutput === null) {
+    return "";
+  }
+  if (typeof rawOutput === "string") {
+    return rawOutput;
+  }
+  if (typeof rawOutput === "object") {
+    const record = rawOutput as Record<string, unknown>;
+    if (typeof record.formatted_output === "string") {
+      return record.formatted_output;
+    }
+    if (typeof record.text === "string") {
+      return record.text;
+    }
+    if (typeof record.output === "string") {
+      return record.output;
+    }
+  }
+  return formatValueForDisplay(rawOutput);
 }
