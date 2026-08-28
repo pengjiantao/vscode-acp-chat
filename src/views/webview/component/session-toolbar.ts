@@ -153,8 +153,6 @@ export class SessionToolbarComponent implements MessageHandler {
     this.modelDropdown?.setValue(modelId);
   }
 
-  getSessionContext?: () => { sessionId?: string; agentId?: string };
-
   updateContextUsage(msg: ExtensionMessage): void {
     updateContextUsageRing(this.elements.contextUsageRing, {
       used: msg.used,
@@ -169,7 +167,8 @@ export class SessionToolbarComponent implements MessageHandler {
 
   private initDropdowns(): void {
     this.modeDropdown = new Dropdown(this.elements.modeDropdown, (id) => {
-      const sessionCtx = this.getSessionContext?.() || {};
+      const sessionCtx = this.ctx.getSessionContext?.();
+      if (!sessionCtx) return;
       this.ctx.vscode.postMessage({
         type: "selectMode",
         modeId: id,
@@ -181,7 +180,8 @@ export class SessionToolbarComponent implements MessageHandler {
     this.modelDropdown = new Dropdown(
       this.elements.modelDropdown,
       (id) => {
-        const sessionCtx = this.getSessionContext?.() || {};
+        const sessionCtx = this.ctx.getSessionContext?.();
+        if (!sessionCtx) return;
         this.ctx.vscode.postMessage({
           type: "selectModel",
           modelId: id,
@@ -190,7 +190,8 @@ export class SessionToolbarComponent implements MessageHandler {
         });
       },
       (id, isStarred) => {
-        const sessionCtx = this.getSessionContext?.() || {};
+        const sessionCtx = this.ctx.getSessionContext?.();
+        if (!sessionCtx) return;
         this.ctx.vscode.postMessage({
           type: "toggleModelStar",
           modelId: id,
@@ -334,7 +335,8 @@ export class SessionToolbarComponent implements MessageHandler {
     if (existing) return existing;
 
     const dropdown = new Dropdown(wrapper, (value) => {
-      const sessionCtx = this.getSessionContext?.() || {};
+      const sessionCtx = this.ctx.getSessionContext?.();
+      if (!sessionCtx) return;
       this.ctx.vscode.postMessage({
         type: "selectConfigOption",
         configId,

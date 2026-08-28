@@ -1325,20 +1325,6 @@ export class ACPClient {
     return request;
   }
 
-  /** Resolve a session id, defaulting to the sole active session or throwing on ambiguity. */
-  private resolveSessionId(sessionId?: string): string {
-    if (sessionId) return sessionId;
-    if (this.sessionMetadataMap.size === 1) {
-      return this.sessionMetadataMap.keys().next().value!;
-    }
-    if (this.sessionMetadataMap.size === 0) {
-      throw new Error("No active session");
-    }
-    throw new Error(
-      "Ambiguous session: sessionId must be explicitly provided when multiple sessions exist"
-    );
-  }
-
   /** Return cached session metadata (modes/models/generic config/commands) or null. */
   getSessionMetadata(sessionId: string): SessionMetadata | null {
     return this.sessionMetadataMap.get(sessionId) ?? null;
@@ -1388,18 +1374,17 @@ export class ACPClient {
    * Switch the agent mode, preferring setConfigOption and falling back to the
    * legacy setMode method for older agents.
    */
-  async setMode(modeId: string, sessionId?: string): Promise<void> {
+  async setMode(modeId: string, sessionId: string): Promise<void> {
     if (!this.agentCtx) {
       throw new Error("Not connected");
     }
-    const targetSessionId = this.resolveSessionId(sessionId);
 
     try {
       // Prefer setSessionConfigOption (returns configOptions for metadata update)
       const response = await this.agentCtx.request(
         acp.methods.agent.session.setConfigOption,
         {
-          sessionId: targetSessionId,
+          sessionId,
           configId: "mode",
           value: modeId,
         }
@@ -1407,16 +1392,16 @@ export class ACPClient {
       if (response.configOptions) {
         this.updateSessionMetadataFromConfigOptions(
           response.configOptions,
-          targetSessionId
+          sessionId
         );
       }
     } catch {
       // Fallback for agents that don't support setSessionConfigOption
       await this.agentCtx.request(acp.methods.agent.session.setMode, {
-        sessionId: targetSessionId,
+        sessionId,
         modeId,
       });
-      const meta = this.getSessionMetadata(targetSessionId);
+      const meta = this.getSessionMetadata(sessionId);
       if (meta?.modes) {
         meta.modes.currentModeId = modeId;
       }
@@ -1424,17 +1409,16 @@ export class ACPClient {
   }
 
   /** Switch the agent model via setConfigOption and refresh cached metadata. */
-  async setModel(modelId: string, sessionId?: string): Promise<void> {
+  async setModel(modelId: string, sessionId: string): Promise<void> {
     if (!this.agentCtx) {
       throw new Error("Not connected");
     }
-    const targetSessionId = this.resolveSessionId(sessionId);
 
     // Use setSessionConfigOption (returns configOptions for metadata update)
     const response = await this.agentCtx.request(
       acp.methods.agent.session.setConfigOption,
       {
-        sessionId: targetSessionId,
+        sessionId,
         configId: "model",
         value: modelId,
       }
@@ -1442,7 +1426,7 @@ export class ACPClient {
     if (response.configOptions) {
       this.updateSessionMetadataFromConfigOptions(
         response.configOptions,
-        targetSessionId
+        sessionId
       );
     }
   }
@@ -1451,17 +1435,16 @@ export class ACPClient {
   async setConfigOption(
     configId: string,
     value: string,
-    sessionId?: string
+    sessionId: string
   ): Promise<void> {
     if (!this.agentCtx) {
       throw new Error("Not connected");
     }
-    const targetSessionId = this.resolveSessionId(sessionId);
 
     const response = await this.agentCtx.request(
       acp.methods.agent.session.setConfigOption,
       {
-        sessionId: targetSessionId,
+        sessionId,
         configId,
         value,
       }
@@ -1469,25 +1452,24 @@ export class ACPClient {
     if (response.configOptions) {
       this.updateSessionMetadataFromConfigOptions(
         response.configOptions,
-        targetSessionId
+        sessionId
       );
     }
   }
 
   /**
-   * Send a prompt to the agent. Serializes mentions into context text, attaches
-   * images as prompt items, and resolves the target session automatically.
+   * Send a prompt to the agent for the given session. Serializes mentions into
+   * context text and attaches images as prompt items.
    */
   async sendMessage(
     message: string,
     images: string[] = [],
     mentions: Mention[] = [],
-    sessionId?: string
+    sessionId: string
   ): Promise<PromptResponse> {
     if (!this.agentCtx) {
       throw new Error("Not connected");
     }
-    const targetSessionId = this.resolveSessionId(sessionId);
 
     try {
       // Use the new serializer to format mentions
@@ -1524,7 +1506,7 @@ export class ACPClient {
       const response: PromptResponse = await this.agentCtx.request(
         acp.methods.agent.session.prompt,
         {
-          sessionId: targetSessionId,
+          sessionId,
           prompt,
         }
       );
@@ -1540,12 +1522,11 @@ export class ACPClient {
   }
 
   /** Request cancellation of the current prompt for a session (best-effort). */
-  async cancel(sessionId?: string): Promise<void> {
+  async cancel(sessionId: string): Promise<void> {
     if (!this.agentCtx) return;
     try {
-      const targetSessionId = this.resolveSessionId(sessionId);
       await this.agentCtx.notify(acp.methods.agent.session.cancel, {
-        sessionId: targetSessionId,
+        sessionId,
       });
     } catch (error) {
       if (this.debugLoggingEnabled) {

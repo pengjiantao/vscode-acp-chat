@@ -197,6 +197,19 @@ suite("Webview", () => {
     return { controller, elements, doc, window, mockVsCode };
   }
 
+  /** Simulate the host creating the first session so session-bound messages carry definite ids. */
+  function establishSession(controller: WebviewController): void {
+    controller.handleMessage({
+      type: "sessionCreated",
+      session: {
+        sessionId: "session-1",
+        agentId: "test-agent",
+        agentName: "Test Agent",
+        title: "Test Session",
+      },
+    });
+  }
+
   suite("escapeHtml", () => {
     test("escapes ampersands", () => {
       assert.strictEqual(escapeHtml("foo & bar"), "foo &amp; bar");
@@ -2573,6 +2586,7 @@ suite("Webview", () => {
       });
 
       test("starring a model sends toggleModelStar message and renders groups after sessionMetadata update", () => {
+        establishSession(controller);
         controller.handleMessage({
           type: "sessionMetadata",
           models: testModels,
@@ -2602,6 +2616,8 @@ suite("Webview", () => {
         assert.ok(toggleMsg, "should send toggleModelStar message");
         assert.strictEqual((toggleMsg as any).modelId, "model-2");
         assert.strictEqual((toggleMsg as any).isStarred, true);
+        assert.strictEqual((toggleMsg as any).sessionId, "session-1");
+        assert.strictEqual((toggleMsg as any).agentId, "test-agent");
 
         // Simulate Extension replying with updated sessionMetadata
         controller.handleMessage({
@@ -2629,6 +2645,7 @@ suite("Webview", () => {
 
     suite("input handling", () => {
       test("Enter key sends message", () => {
+        establishSession(controller);
         mockVsCode._clearMessages();
         elements.inputEl.innerHTML = "Test message";
         const event = new window.KeyboardEvent("keydown", {
@@ -2638,12 +2655,19 @@ suite("Webview", () => {
         elements.inputEl.dispatchEvent(event);
 
         const messages = mockVsCode._getMessages();
-        assert.ok(
-          messages.some(
-            (m: unknown) =>
-              (m as { type: string; text?: string }).type === "sendMessage" &&
-              (m as { type: string; text?: string }).text === "Test message"
-          )
+        const sent = messages.find(
+          (m: unknown) =>
+            (m as { type: string; text?: string }).type === "sendMessage" &&
+            (m as { type: string; text?: string }).text === "Test message"
+        );
+        assert.ok(sent, "expected sendMessage with text");
+        assert.strictEqual(
+          (sent as { sessionId?: string }).sessionId,
+          "session-1"
+        );
+        assert.strictEqual(
+          (sent as { agentId?: string }).agentId,
+          "test-agent"
         );
       });
 
@@ -2682,6 +2706,7 @@ suite("Webview", () => {
       });
 
       test("command chips are serialized to plain text in sendMessage", () => {
+        establishSession(controller);
         mockVsCode._clearMessages();
 
         // Simulate a command chip followed by text
@@ -2708,6 +2733,8 @@ suite("Webview", () => {
           "/explain this code",
           "Command chip should be serialized to plain text"
         );
+        assert.strictEqual(sentMsg.sessionId, "session-1");
+        assert.strictEqual(sentMsg.agentId, "test-agent");
         assert.strictEqual(commandChip.textContent?.startsWith("/"), true);
         assert.strictEqual(commandChip.querySelector(".chip-icon"), null);
       });
@@ -2861,6 +2888,7 @@ suite("Webview", () => {
       });
 
       test("paste updates input state after paste", () => {
+        establishSession(controller);
         mockVsCode._clearMessages();
         elements.inputEl.focus();
 
@@ -3459,6 +3487,7 @@ suite("Webview", () => {
       });
 
       test("selecting a value posts selectConfigOption with configId and value", () => {
+        establishSession(controller);
         controller.handleMessage({
           type: "sessionMetadata",
           modes: null,
@@ -3489,6 +3518,14 @@ suite("Webview", () => {
         assert.ok(select, "expected a selectConfigOption postMessage");
         assert.strictEqual(select!.configId, "thought_level");
         assert.strictEqual(select!.value, "high");
+        assert.strictEqual(
+          (select as { sessionId?: string }).sessionId,
+          "session-1"
+        );
+        assert.strictEqual(
+          (select as { agentId?: string }).agentId,
+          "test-agent"
+        );
       });
 
       test("displays item description popover on item mouseenter", () => {

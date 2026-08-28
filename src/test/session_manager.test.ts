@@ -235,14 +235,14 @@ suite("SessionManager", () => {
       await client.connect();
 
       // Create a session and send a message to build history
-      await client.newSession("/test/dir");
+      const { sessionId } = await client.newSession("/test/dir");
 
       const updates: unknown[] = [];
       client.setOnSessionUpdate((update) => {
         updates.push(update);
       });
 
-      await client.sendMessage("Hello");
+      await client.sendMessage("Hello", [], [], sessionId);
 
       // Wait for the mock server to process the message
       await new Promise((resolve) => setTimeout(resolve, 100));
@@ -398,7 +398,7 @@ suite("SessionManager", () => {
 
     test("should replace __MENTION_N__ placeholders with mention names", async () => {
       await client.connect();
-      await client.newSession("/test/dir");
+      const { sessionId } = await client.newSession("/test/dir");
 
       // Capture the prompt to verify placeholder replacement
       const agentCtx = client.getAgentContext();
@@ -427,7 +427,8 @@ suite("SessionManager", () => {
               type: "selection",
               content: "const x = 1;",
             },
-          ]
+          ],
+          sessionId
         );
 
         // First prompt item should be the clean message (no placeholders)
@@ -442,7 +443,7 @@ suite("SessionManager", () => {
 
     test("should handle missing mention gracefully", async () => {
       await client.connect();
-      await client.newSession("/test/dir");
+      const { sessionId } = await client.newSession("/test/dir");
 
       const agentCtx = client.getAgentContext();
       assert.ok(agentCtx, "Agent context should be available");
@@ -460,7 +461,7 @@ suite("SessionManager", () => {
       };
 
       try {
-        await client.sendMessage("Test __MENTION_99__", [], []);
+        await client.sendMessage("Test __MENTION_99__", [], [], sessionId);
 
         assert.strictEqual(capturedPrompt![0].text, "Test __MENTION_99__");
       } finally {

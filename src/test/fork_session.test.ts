@@ -254,6 +254,8 @@ suite("Fork Session Frontend Copy", () => {
       client,
       memento
     );
+    // fork/close require the source agent's client to already exist in the pool
+    (provider as any).agentPool.getDefaultClient("test-agent");
     const mockView = new MockWebviewView();
     (provider as any).view = mockView;
     (provider as any).openSessions.set("orig-session", {

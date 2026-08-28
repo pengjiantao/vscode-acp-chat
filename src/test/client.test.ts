@@ -705,21 +705,21 @@ suite("ACPClient with Mock Server", () => {
   suite("sendMessage", () => {
     test("should send message and receive response", async () => {
       await client.connect();
-      await client.newSession("/test/dir");
+      const { sessionId } = await client.newSession("/test/dir");
 
       const updates: unknown[] = [];
       client.setOnSessionUpdate((update) => {
         updates.push(update);
       });
 
-      const response = await client.sendMessage("Hello");
+      const response = await client.sendMessage("Hello", [], [], sessionId);
 
       assert.strictEqual(response.stopReason, "end_turn");
     });
 
     test("should notify multiple session update listeners", async () => {
       await client.connect();
-      await client.newSession("/test/dir");
+      const { sessionId } = await client.newSession("/test/dir");
 
       const updates1: unknown[] = [];
       const updates2: unknown[] = [];
@@ -731,7 +731,7 @@ suite("ACPClient with Mock Server", () => {
         updates2.push(update);
       });
 
-      await client.sendMessage("Hello");
+      await client.sendMessage("Hello", [], [], sessionId);
 
       assert.strictEqual(updates1.length, updates2.length);
     });
@@ -768,17 +768,9 @@ suite("ACPClient with Mock Server", () => {
       assert.ok(Array.isArray(payload.update.availableCommands));
     });
 
-    test("should throw if no session", async () => {
-      await client.connect();
-
-      await assert.rejects(async () => {
-        await client.sendMessage("Hello");
-      }, /No active session/);
-    });
-
     test("should format images correctly in prompt", async () => {
       await client.connect();
-      await client.newSession("/test/dir");
+      const { sessionId } = await client.newSession("/test/dir");
 
       // Intercept the agent context's request method to capture the prompt
       const agentCtx = client.getAgentContext();
@@ -799,7 +791,7 @@ suite("ACPClient with Mock Server", () => {
       ];
 
       try {
-        await client.sendMessage("Check this image", images);
+        await client.sendMessage("Check this image", images, [], sessionId);
 
         assert.strictEqual(capturedPrompt.length, 2);
         assert.strictEqual(capturedPrompt[0].type, "text");
@@ -852,18 +844,10 @@ suite("ACPClient with Mock Server", () => {
       await client.connect();
       const response = await client.newSession("/test/dir");
 
-      await client.setMode("architect");
+      await client.setMode("architect", response.sessionId);
 
       const metadata = client.getSessionMetadata(response.sessionId);
       assert.strictEqual(metadata?.modes?.currentModeId, "architect");
-    });
-
-    test("should throw if no session", async () => {
-      await client.connect();
-
-      await assert.rejects(async () => {
-        await client.setMode("architect");
-      }, /No active session/);
     });
   });
 
@@ -872,31 +856,23 @@ suite("ACPClient with Mock Server", () => {
       await client.connect();
       const response = await client.newSession("/test/dir");
 
-      await client.setModel("claude-3-opus");
+      await client.setModel("claude-3-opus", response.sessionId);
 
       const metadata = client.getSessionMetadata(response.sessionId);
       assert.strictEqual(metadata?.models?.currentModelId, "claude-3-opus");
-    });
-
-    test("should throw if no session", async () => {
-      await client.connect();
-
-      await assert.rejects(async () => {
-        await client.setModel("claude-3-opus");
-      }, /No active session/);
     });
   });
 
   suite("cancel", () => {
     test("should not throw when cancelling", async () => {
       await client.connect();
-      await client.newSession("/test/dir");
+      const response = await client.newSession("/test/dir");
 
-      await client.cancel();
+      await client.cancel(response.sessionId);
     });
 
-    test("should not throw if no session", async () => {
-      await client.cancel();
+    test("should not throw when not connected", async () => {
+      await client.cancel("mock-session-1");
     });
   });
 
@@ -1178,7 +1154,7 @@ suite("ACPClient with configOptions format", () => {
     await client.connect();
     const response = await client.newSession("/test/dir");
 
-    await client.setModel("anthropic/claude-3-opus");
+    await client.setModel("anthropic/claude-3-opus", response.sessionId);
 
     const metadata = client.getSessionMetadata(response.sessionId);
     assert.ok(metadata);
@@ -1193,7 +1169,7 @@ suite("ACPClient with configOptions format", () => {
     await client.connect();
     const response = await client.newSession("/test/dir");
 
-    await client.setMode("architect");
+    await client.setMode("architect", response.sessionId);
 
     const metadata = client.getSessionMetadata(response.sessionId);
     assert.ok(metadata);
@@ -1221,7 +1197,7 @@ suite("ACPClient with configOptions format", () => {
     await client.connect();
     const response = await client.newSession("/test/dir");
 
-    await client.setConfigOption("thought_level", "high");
+    await client.setConfigOption("thought_level", "high", response.sessionId);
 
     const metadata = client.getSessionMetadata(response.sessionId);
     assert.ok(metadata);

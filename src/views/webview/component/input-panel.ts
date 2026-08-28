@@ -101,6 +101,7 @@ export class InputPanelComponent implements MessageHandler {
     const text = this.elements.inputEl.textContent?.trim() || "";
     const hasMentions =
       this.elements.inputEl.querySelectorAll(".mention-chip").length > 0;
+    const hasSession = Boolean(this.ctx.getSessionContext?.());
 
     let hoveredImageChip = this.chipRenderer.getHoveredImageChip();
     if (hoveredImageChip && !this.elements.inputEl.contains(hoveredImageChip)) {
@@ -115,7 +116,10 @@ export class InputPanelComponent implements MessageHandler {
     }
 
     this.elements.sendBtn.disabled =
-      (!text && !hasMentions) || this.isGenerating || this.isLoading;
+      (!text && !hasMentions) ||
+      this.isGenerating ||
+      this.isLoading ||
+      !hasSession;
   }
 
   setPlaceholder(agentName: string): void {
@@ -192,8 +196,6 @@ export class InputPanelComponent implements MessageHandler {
     reader.readAsDataURL(file);
   }
 
-  getSessionContext?: () => { sessionId?: string; agentId?: string };
-
   setLoading(isLoading: boolean): void {
     this.isLoading = isLoading;
     this.updateInputState();
@@ -220,7 +222,8 @@ export class InputPanelComponent implements MessageHandler {
     const msg = this.collectMessage();
     if (!msg) return;
 
-    const sessionCtx = this.getSessionContext?.() || {};
+    const sessionCtx = this.ctx.getSessionContext?.();
+    if (!sessionCtx) return;
 
     this.ctx.vscode.postMessage({
       type: "sendMessage",
@@ -401,7 +404,8 @@ export class InputPanelComponent implements MessageHandler {
 
     sendBtn.addEventListener("click", () => this.send());
     stopBtn.addEventListener("click", () => {
-      const sessionCtx = this.getSessionContext?.() || {};
+      const sessionCtx = this.ctx.getSessionContext?.();
+      if (!sessionCtx) return;
       this.ctx.vscode.postMessage({
         type: "stop",
         sessionId: sessionCtx.sessionId,

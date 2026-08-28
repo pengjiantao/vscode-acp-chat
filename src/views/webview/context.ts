@@ -18,4 +18,15 @@ export interface WebviewContext {
   readonly messageRouter: MessageRouter;
   readonly eventBus: EventBus<WebviewEventMap>;
   readonly sessionStore: SessionStore;
+  /**
+   * Resolves the currently active tab's session context for session-bound
+   * messages (send/stop, toolbar changes, diff actions). `undefined` when no
+   * tab exists — consumers must no-op instead of fabricating an id.
+   */
+  readonly getSessionContext?: () =>
+    | {
+        sessionId: string;
+        agentId: string;
+      }
+    | undefined;
 }

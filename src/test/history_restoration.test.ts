@@ -131,6 +131,7 @@ function createHistoryLoadClient() {
       currentSessionId = params.sessionId;
       for (const cb of sessionUpdateListeners) {
         await cb({
+          sessionId: params.sessionId,
           update: {
             sessionUpdate: "agent_message_chunk",
             content: { type: "text", text: "History answer." },
@@ -139,6 +140,7 @@ function createHistoryLoadClient() {
       }
       for (const cb of sessionUpdateListeners) {
         await cb({
+          sessionId: params.sessionId,
           update: {
             sessionUpdate: "tool_call",
             toolCallId: "tool-late-complete",
@@ -210,7 +212,7 @@ suite("History Restoration Order Integration", () => {
       title: "Current",
     });
 
-    await (provider as any).handleNewChat();
+    await (provider as any).handleNewChat("test-agent");
     await waitForProviderQueues(provider);
 
     const lifecycleCalls = mockAcpClient.calls.filter(
@@ -262,7 +264,7 @@ suite("History Restoration Order Integration", () => {
       title: "Current",
     });
 
-    await provider.loadHistorySession("history-session");
+    await provider.loadHistorySession("history-session", "test-agent");
     await waitForProviderQueues(provider);
 
     const lifecycleCalls = mockAcpClient.calls.filter(
@@ -283,6 +285,7 @@ suite("History Restoration Order Integration", () => {
     mockAcpClient.loadSession = async () => {
       for (const cb of sessionUpdateListeners) {
         await cb({
+          sessionId: "history-session",
           update: {
             sessionUpdate: "agent_message_chunk",
             messageId: "msg_history_1",
@@ -300,7 +303,7 @@ suite("History Restoration Order Integration", () => {
     const mockView = new MockWebviewView();
     (provider as any).view = mockView;
 
-    await provider.loadHistorySession("history-session");
+    await provider.loadHistorySession("history-session", "test-agent");
     await waitForProviderQueues(provider);
 
     const chunks = mockView.webview.messages.filter(
@@ -330,6 +333,9 @@ suite("History Restoration Order Integration", () => {
       agentId: "test-agent",
       title: "Current",
     });
+
+    // closeSession requires the agent's client to already exist in the pool
+    (provider as any).agentPool.getDefaultClient("test-agent");
 
     await provider.closeSession("test-agent", "current-session");
     await waitForProviderQueues(provider);
@@ -363,6 +369,9 @@ suite("History Restoration Order Integration", () => {
       title: "Current",
     });
 
+    // closeSession requires the agent's client to already exist in the pool
+    (provider as any).agentPool.getDefaultClient("test-agent");
+
     await provider.closeSession("test-agent", "current-session");
     await waitForProviderQueues(provider);
 
@@ -383,7 +392,7 @@ suite("History Restoration Order Integration", () => {
     const mockView = new MockWebviewView();
     (provider as any).view = mockView;
 
-    await provider.loadHistorySession("history-session");
+    await provider.loadHistorySession("history-session", "test-agent");
     await waitForProviderQueues(provider);
 
     const messages = mockView.webview.messages;
@@ -458,12 +467,14 @@ suite("History Restoration Order Integration", () => {
 
     // 1. User message chunks
     await handler({
+      sessionId: "test-session",
       update: {
         sessionUpdate: "user_message_chunk",
         content: { type: "text", text: "Explain " },
       },
     });
     await handler({
+      sessionId: "test-session",
       update: {
         sessionUpdate: "user_message_chunk",
         content: { type: "text", text: "this code." },
@@ -479,6 +490,7 @@ suite("History Restoration Order Integration", () => {
 
     // 2. Agent thought chunk (should trigger flush)
     await handler({
+      sessionId: "test-session",
       update: {
         sessionUpdate: "agent_thought_chunk",
         content: { type: "text", text: "Thinking..." },
@@ -552,6 +564,7 @@ suite("History Restoration Order Integration", () => {
 
     // 1. User text chunk
     await handler({
+      sessionId: "test-session",
       update: {
         sessionUpdate: "user_message_chunk",
         content: { type: "text", text: "image.png " },
@@ -560,6 +573,7 @@ suite("History Restoration Order Integration", () => {
 
     // 2. Metadata update arrives between user chunks (the bug trigger)
     await handler({
+      sessionId: "test-session",
       update: {
         sessionUpdate: "available_commands_update",
         availableCommands: [{ name: "test", description: "test command" }],
@@ -568,6 +582,7 @@ suite("History Restoration Order Integration", () => {
 
     // 3. More user text with mention tags
     await handler({
+      sessionId: "test-session",
       update: {
         sessionUpdate: "user_message_chunk",
         content: {
@@ -579,6 +594,7 @@ suite("History Restoration Order Integration", () => {
 
     // 4. Agent chunk triggers flush
     await handler({
+      sessionId: "test-session",
       update: {
         sessionUpdate: "agent_message_chunk",
         content: { type: "text", text: "Here is the answer." },

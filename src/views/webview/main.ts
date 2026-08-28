@@ -53,6 +53,21 @@ export class WebviewController implements MessageHandler {
 
     const eventBus = new EventBus<WebviewEventMap>();
 
+    // Session-bound controls resolve the active tab's ids through ctx so all
+    // components share one provider. `undefined` means no tab exists yet
+    // (e.g. the last tab just closed and the host is auto-creating a
+    // replacement) — consumers no-op instead of throwing into a DOM event
+    // callback.
+    const sessionContextProvider = ():
+      | {
+          sessionId: string;
+          agentId: string;
+        }
+      | undefined =>
+      this.activeSessionId
+        ? { sessionId: this.activeSessionId, agentId: this.activeAgentId }
+        : undefined;
+
     this.ctx = {
       vscode,
       doc,
@@ -61,6 +76,7 @@ export class WebviewController implements MessageHandler {
       messageRouter: this.messageRouter,
       eventBus,
       sessionStore: this.sessionStore,
+      getSessionContext: sessionContextProvider,
     };
 
     const root = new WebviewRootComponent(this.ctx);
@@ -69,14 +85,6 @@ export class WebviewController implements MessageHandler {
     this.inputPanel = root.inputPanel;
     this.sessionToolbar = root.sessionToolbar;
     this.auxiliaryPanels = root.auxiliaryPanels;
-
-    // Attach session context provider to input and toolbar
-    const sessionContextProvider = () => ({
-      sessionId: this.activeSessionId ?? undefined,
-      agentId: this.activeAgentId,
-    });
-    this.inputPanel.getSessionContext = sessionContextProvider;
-    this.sessionToolbar.getSessionContext = sessionContextProvider;
 
     // Multi-tab bar
     this.tabBar = new TabBarComponent(this.ctx, {
@@ -368,6 +376,9 @@ export class WebviewController implements MessageHandler {
           } else {
             this.tabBar.setSessions(tabs, this.activeSessionId);
           }
+          // Derive send-button availability from ctx; refresh now that the
+          // active tab may have changed.
+          this.inputPanel.updateInputState();
         }
         return;
 

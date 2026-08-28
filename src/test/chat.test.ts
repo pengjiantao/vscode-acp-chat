@@ -469,7 +469,12 @@ suite("ChatViewProvider", () => {
       );
 
       const handleModeChange = (provider as any).handleModeChange;
-      await handleModeChange.call(provider, "new-mode");
+      await handleModeChange.call(
+        provider,
+        "new-mode",
+        "test-agent",
+        "test-session"
+      );
 
       const pref = getAgentPrefs(memento, "test-agent");
       assert.strictEqual(pref?.modeId, "new-mode");
@@ -483,7 +488,12 @@ suite("ChatViewProvider", () => {
       );
 
       const handleModelChange = (provider as any).handleModelChange;
-      await handleModelChange.call(provider, "new-model");
+      await handleModelChange.call(
+        provider,
+        "new-model",
+        "test-agent",
+        "test-session"
+      );
 
       const pref = getAgentPrefs(memento, "test-agent");
       assert.strictEqual(pref?.modelId, "new-model");
@@ -498,7 +508,12 @@ suite("ChatViewProvider", () => {
 
       acpClient.resetCallCounts();
       const handleModeChange = (provider as any).handleModeChange;
-      await handleModeChange.call(provider, "new-mode");
+      await handleModeChange.call(
+        provider,
+        "new-mode",
+        "test-agent",
+        "test-session"
+      );
 
       assert.strictEqual(acpClient.lastSetModeId, "new-mode");
       assert.ok(acpClient.getSetModeCallCount() >= 1);
@@ -517,7 +532,12 @@ suite("ChatViewProvider", () => {
 
       acpClient.resetCallCounts();
       const handleModelChange = (provider as any).handleModelChange;
-      await handleModelChange.call(provider, "new-model");
+      await handleModelChange.call(
+        provider,
+        "new-model",
+        "test-agent",
+        "test-session"
+      );
 
       assert.strictEqual(acpClient.lastSetModelId, "new-model");
       assert.ok(acpClient.getSetModelCallCount() >= 1);
@@ -544,7 +564,12 @@ suite("ChatViewProvider", () => {
 
       const handleModeChange = (provider as any).handleModeChange;
 
-      await handleModeChange.call(provider, "new-mode");
+      await handleModeChange.call(
+        provider,
+        "new-mode",
+        "test-agent",
+        "test-session"
+      );
 
       const pref = getAgentPrefs(memento, "test-agent");
       assert.strictEqual(pref, undefined);
@@ -567,7 +592,12 @@ suite("ChatViewProvider", () => {
 
       const handleModelChange = (provider as any).handleModelChange;
 
-      await handleModelChange.call(provider, "new-model");
+      await handleModelChange.call(
+        provider,
+        "new-model",
+        "test-agent",
+        "test-session"
+      );
 
       const pref = getAgentPrefs(memento, "test-agent");
       assert.strictEqual(pref, undefined);
@@ -582,7 +612,12 @@ suite("ChatViewProvider", () => {
 
       const handleModeChange = (provider as any).handleModeChange;
 
-      await handleModeChange.call(provider, "mode-1");
+      await handleModeChange.call(
+        provider,
+        "mode-1",
+        "test-agent",
+        "test-session"
+      );
       assert.strictEqual(
         getAgentPrefs(memento, "test-agent")?.modeId,
         "mode-1"
@@ -590,7 +625,12 @@ suite("ChatViewProvider", () => {
 
       acpClient.resetCallCounts();
 
-      await handleModeChange.call(provider, "mode-2");
+      await handleModeChange.call(
+        provider,
+        "mode-2",
+        "test-agent",
+        "test-session"
+      );
       assert.strictEqual(
         getAgentPrefs(memento, "test-agent")?.modeId,
         "mode-2"
@@ -609,8 +649,18 @@ suite("ChatViewProvider", () => {
       const handleModeChange = (provider as any).handleModeChange;
       const handleModelChange = (provider as any).handleModelChange;
 
-      await handleModeChange.call(provider, "agent-a-mode");
-      await handleModelChange.call(provider, "agent-a-model");
+      await handleModeChange.call(
+        provider,
+        "agent-a-mode",
+        "test-agent",
+        "test-session"
+      );
+      await handleModelChange.call(
+        provider,
+        "agent-a-model",
+        "test-agent",
+        "test-session"
+      );
 
       assert.strictEqual(
         getAgentPrefs(memento, "test-agent")?.modeId,
@@ -623,9 +673,20 @@ suite("ChatViewProvider", () => {
 
       // Switch to another agent
       acpClient.setAgent({ id: "agent-b" });
+      (provider as any).agentPool.getDefaultClient("agent-b");
 
-      await handleModeChange.call(provider, "agent-b-mode");
-      await handleModelChange.call(provider, "agent-b-model");
+      await handleModeChange.call(
+        provider,
+        "agent-b-mode",
+        "agent-b",
+        "test-session"
+      );
+      await handleModelChange.call(
+        provider,
+        "agent-b-model",
+        "agent-b",
+        "test-session"
+      );
 
       assert.strictEqual(
         getAgentPrefs(memento, "agent-b")?.modeId,
@@ -683,6 +744,7 @@ suite("ChatViewProvider", () => {
         client as any,
         memento as any
       );
+      (provider as any).agentPool.getDefaultClient("agent-b");
 
       const restoreMethod = (provider as any).restoreSessionPreferences;
       await restoreMethod.call(provider, "agent-b", "test-session");
@@ -700,22 +762,16 @@ suite("ChatViewProvider", () => {
         memento as any
       );
 
-      // Simulate receiving toggleModelStar message
-      await (provider as any).handleMessage?.call(provider, {
-        type: "toggleModelStar",
-        modelId: "gpt-4",
-        isStarred: true,
-      });
-
-      // Access private method directly via the message handler path
-      // Since handleMessage is not exposed, use reflection to invoke the switch case path
-      // We'll instead invoke updateCurrentAgentPreference directly
-      const updatePref = (provider as any).updateCurrentAgentPreference;
-      await updatePref.call(provider, (pref: any) => {
-        const s = new Set(pref.starredModels);
-        s.add("gpt-4");
-        return { ...pref, starredModels: Array.from(s) };
-      });
+      // The toggleModelStar message handler persists the starred list via
+      // updateAgentPreference for the message's agent.
+      await (provider as any).updateAgentPreference(
+        "test-agent",
+        (pref: any) => {
+          const s = new Set(pref.starredModels);
+          s.add("gpt-4");
+          return { ...pref, starredModels: Array.from(s) };
+        }
+      );
 
       const pref = getAgentPrefs(memento, "test-agent");
       assert.deepStrictEqual(pref?.starredModels, ["gpt-4"]);
@@ -732,12 +788,14 @@ suite("ChatViewProvider", () => {
         memento as any
       );
 
-      const updatePref = (provider as any).updateCurrentAgentPreference;
-      await updatePref.call(provider, (pref: any) => {
-        const s = new Set(pref.starredModels);
-        s.delete("gpt-4");
-        return { ...pref, starredModels: Array.from(s) };
-      });
+      await (provider as any).updateAgentPreference(
+        "test-agent",
+        (pref: any) => {
+          const s = new Set(pref.starredModels);
+          s.delete("gpt-4");
+          return { ...pref, starredModels: Array.from(s) };
+        }
+      );
 
       const pref = getAgentPrefs(memento, "test-agent");
       assert.deepStrictEqual(pref?.starredModels, ["claude-3"]);
@@ -755,12 +813,14 @@ suite("ChatViewProvider", () => {
         memento as any
       );
 
-      const updatePref = (provider as any).updateCurrentAgentPreference;
-      await updatePref.call(provider, (pref: any) => {
-        const s = new Set(pref.starredModels);
-        s.add("o1");
-        return { ...pref, starredModels: Array.from(s) };
-      });
+      await (provider as any).updateAgentPreference(
+        "test-agent",
+        (pref: any) => {
+          const s = new Set(pref.starredModels);
+          s.add("o1");
+          return { ...pref, starredModels: Array.from(s) };
+        }
+      );
 
       assert.deepStrictEqual(
         getAgentPrefs(memento, "test-agent")?.starredModels,
@@ -786,11 +846,14 @@ suite("ChatViewProvider", () => {
       const messages: any[] = [];
       (provider as any).postMessage = (msg: any) => messages.push(msg);
 
-      // Set up buffer
-      (provider as any).userMessageBuffer = "Test question";
+      // Set up buffer (activeSessionId is null, so the buffer key is "")
+      (provider as any).userMessageBuffers.set("", {
+        buffer: "Test question",
+        images: [],
+      });
 
       // Trigger flush
-      (provider as any).flushUserMessageBuffer();
+      (provider as any).flushUserMessageBuffer("");
 
       assert.strictEqual(messages.length, 2);
       assert.strictEqual(
@@ -1493,7 +1556,7 @@ suite("ChatViewProvider", () => {
       );
     });
 
-    test("routes a late complete update to the tool's owning session, not the active tab", async () => {
+    test("routes a completed update to the tool's owning session, not the active tab", async () => {
       const provider = ChatViewProvider.createForTest(
         mockExtensionUri,
         acpClient as any,
@@ -1502,11 +1565,14 @@ suite("ChatViewProvider", () => {
       const messages: any[] = [];
       (provider as any).postMessage = (msg: any) => messages.push(msg);
 
+      // The tool starts in session-a while session-b is active; its final
+      // tool_call_update carries session-a, so completion must be posted to
+      // session-a, never redirected to the active tab.
       await (provider as any).handleSessionUpdate("test-agent", {
         sessionId: "session-a",
         update: {
           sessionUpdate: "tool_call",
-          toolCallId: "late-complete-tool",
+          toolCallId: "owning-session-tool",
           title: "Editing files",
           kind: "edit",
           status: "in_progress",
@@ -1516,25 +1582,26 @@ suite("ChatViewProvider", () => {
       (provider as any).activeSessionId = "session-b";
 
       await (provider as any).handleSessionUpdate("test-agent", {
+        sessionId: "session-a",
         update: {
           sessionUpdate: "tool_call_update",
-          toolCallId: "late-complete-tool",
+          toolCallId: "owning-session-tool",
           status: "completed",
         },
       });
 
       const complete = messages.find((m) => m.type === "toolCallComplete");
-      assert.ok(complete, "late complete update should finalize the tool");
-      assert.strictEqual(complete.toolCallId, "late-complete-tool");
+      assert.ok(complete, "completed update should finalize the tool");
+      assert.strictEqual(complete.toolCallId, "owning-session-tool");
       assert.strictEqual(
         complete.sessionId,
         "session-a",
-        "complete should be routed to the tool's owning session, not the active tab"
+        "completion should be routed to the tool's owning session, not the active tab"
       );
       assert.strictEqual(
-        (provider as any).toolCalls.has("late-complete-tool"),
+        (provider as any).toolCalls.has("owning-session-tool"),
         false,
-        "late complete should clear tool call state"
+        "completion should clear tool call state"
       );
     });
 
@@ -1667,7 +1734,7 @@ suite("ChatViewProvider", () => {
         lastUsageUpdate: null,
       });
 
-      (provider as any).sendContextUsage();
+      (provider as any).sendContextUsage("test-agent", "test-session");
 
       const usageMsg = messages.find((m) => m.type === "contextUsage");
       assert.ok(usageMsg);
@@ -1695,7 +1762,7 @@ suite("ChatViewProvider", () => {
         },
       });
 
-      (provider as any).sendContextUsage();
+      (provider as any).sendContextUsage("test-agent", "test-session");
 
       const usageMsg = messages.find((m) => m.type === "contextUsage");
       assert.ok(usageMsg);
@@ -1747,9 +1814,18 @@ suite("ChatViewProvider", () => {
       );
 
       // Set model first
-      await (provider as any).handleModelChange("model-a");
+      await (provider as any).handleModelChange(
+        "model-a",
+        "test-agent",
+        "test-session"
+      );
       // Change thought_level
-      await (provider as any).handleConfigOptionChange("thought_level", "high");
+      await (provider as any).handleConfigOptionChange(
+        "thought_level",
+        "high",
+        "test-agent",
+        "test-session"
+      );
 
       const pref = getAgentPrefs(memento, "test-agent");
       assert.strictEqual(pref?.modelId, "model-a");
@@ -1807,19 +1883,41 @@ suite("ChatViewProvider", () => {
       );
 
       // Set model-a and save thought_level "high"
-      await (provider as any).handleModelChange("model-a");
-      await (provider as any).handleConfigOptionChange("thought_level", "high");
+      await (provider as any).handleModelChange(
+        "model-a",
+        "test-agent",
+        "test-session"
+      );
+      await (provider as any).handleConfigOptionChange(
+        "thought_level",
+        "high",
+        "test-agent",
+        "test-session"
+      );
 
       // Set model-b and save thought_level "low"
-      await (provider as any).handleModelChange("model-b");
+      await (provider as any).handleModelChange(
+        "model-b",
+        "test-agent",
+        "test-session"
+      );
       client.resetCallCounts();
       client.lastSetConfigOptionId = null;
       client.lastSetConfigOptionValue = null;
-      await (provider as any).handleConfigOptionChange("thought_level", "low");
+      await (provider as any).handleConfigOptionChange(
+        "thought_level",
+        "low",
+        "test-agent",
+        "test-session"
+      );
 
       // Switch back to model-a, should auto-restore "high"
       client.resetCallCounts();
-      await (provider as any).handleModelChange("model-a");
+      await (provider as any).handleModelChange(
+        "model-a",
+        "test-agent",
+        "test-session"
+      );
 
       assert.strictEqual(client.lastSetConfigOptionId, "thought_level");
       assert.strictEqual(client.lastSetConfigOptionValue, "high");
@@ -1851,12 +1949,25 @@ suite("ChatViewProvider", () => {
       );
 
       // Save thought_level for model-a only
-      await (provider as any).handleModelChange("model-a");
-      await (provider as any).handleConfigOptionChange("thought_level", "high");
+      await (provider as any).handleModelChange(
+        "model-a",
+        "test-agent",
+        "test-session"
+      );
+      await (provider as any).handleConfigOptionChange(
+        "thought_level",
+        "high",
+        "test-agent",
+        "test-session"
+      );
 
       // Switch to model-b (no saved preference)
       client.resetCallCounts();
-      await (provider as any).handleModelChange("model-b");
+      await (provider as any).handleModelChange(
+        "model-b",
+        "test-agent",
+        "test-session"
+      );
 
       assert.strictEqual(client.getSetConfigOptionCallCount(), 0);
     });
@@ -1911,7 +2022,11 @@ suite("ChatViewProvider", () => {
 
       // Switch to model-a
       client.resetCallCounts();
-      await (provider as any).handleModelChange("model-a");
+      await (provider as any).handleModelChange(
+        "model-a",
+        "test-agent",
+        "test-session"
+      );
 
       // "high" is not in available options, so setConfigOption should NOT be called
       assert.strictEqual(client.getSetConfigOptionCallCount(), 0);
@@ -1996,13 +2111,32 @@ suite("ChatViewProvider", () => {
       );
 
       // Agent "test-agent" sets thought_level "high" for model-a
-      await (provider as any).handleModelChange("model-a");
-      await (provider as any).handleConfigOptionChange("thought_level", "high");
+      await (provider as any).handleModelChange(
+        "model-a",
+        "test-agent",
+        "test-session"
+      );
+      await (provider as any).handleConfigOptionChange(
+        "thought_level",
+        "high",
+        "test-agent",
+        "test-session"
+      );
 
       // Switch to agent-b, set thought_level "low" for model-a
       client.setAgent({ id: "agent-b" });
-      await (provider as any).handleModelChange("model-a");
-      await (provider as any).handleConfigOptionChange("thought_level", "low");
+      (provider as any).agentPool.getDefaultClient("agent-b");
+      await (provider as any).handleModelChange(
+        "model-a",
+        "agent-b",
+        "test-session"
+      );
+      await (provider as any).handleConfigOptionChange(
+        "thought_level",
+        "low",
+        "agent-b",
+        "test-session"
+      );
 
       // Verify isolation
       const prefsA = getAgentPrefs(memento, "test-agent");
@@ -2037,7 +2171,12 @@ suite("ChatViewProvider", () => {
       );
 
       // Change thought_level without setting a model first
-      await (provider as any).handleConfigOptionChange("thought_level", "high");
+      await (provider as any).handleConfigOptionChange(
+        "thought_level",
+        "high",
+        "test-agent",
+        "test-session"
+      );
 
       const pref = getAgentPrefs(memento, "test-agent");
       assert.strictEqual(pref?.modelId, undefined);
@@ -2771,6 +2910,7 @@ suite("ChatViewProvider", () => {
 
     test("should resolve all pending elicitations as cancel on dismiss", () => {
       const { provider, messages } = makeProvider();
+      (provider as any).activeSessionId = "test-session";
       const pending1 = (provider as any).handleElicitationRequest(
         makeFormParams()
       );
@@ -2778,7 +2918,7 @@ suite("ChatViewProvider", () => {
         makeUrlParams()
       );
 
-      (provider as any).dismissPendingElicitations();
+      (provider as any).dismissPendingElicitations("test-session");
 
       assert.strictEqual((provider as any).elicitationQueue.length, 0);
       const cleared = messages.find(

@@ -41,8 +41,7 @@ export class AuxiliaryPanelsComponent implements MessageHandler {
 
     this.diffSummary = new DiffSummary({
       container: this.elements.diffSummaryContainer,
-      vscode: ctx.vscode,
-      stateService: ctx.stateService,
+      ctx,
     });
 
     // Register for plan and diff messages.

@@ -125,6 +125,14 @@ async function tick() {
 }
 
 suite("closeSession auto-creates a replacement when last tab is closed", () => {
+  function materializeClient(
+    provider: ChatViewProvider,
+    agentId: string
+  ): void {
+    // closeSession requires the agent's client to already exist in the pool
+    (provider as any).agentPool.getDefaultClient(agentId);
+  }
+
   test("closing the last active tab auto-creates a new session with the closed tab's agent", async () => {
     const memento = new MockMemento();
     const mockAcpClient = createCloseSessionClient();
@@ -144,6 +152,8 @@ suite("closeSession auto-creates a replacement when last tab is closed", () => {
       agentName: "Claude Code",
       title: "Only session",
     });
+
+    materializeClient(provider, "claude-code");
 
     await provider.closeSession("claude-code", "only-session");
     await waitForProviderQueues(provider);
@@ -219,6 +229,8 @@ suite("closeSession auto-creates a replacement when last tab is closed", () => {
       title: "OpenCode session",
     });
 
+    materializeClient(provider, "opencode");
+
     await provider.closeSession("opencode", "opencode-session");
     await waitForProviderQueues(provider);
     await tick();
@@ -258,6 +270,8 @@ suite("closeSession auto-creates a replacement when last tab is closed", () => {
       title: "B",
     });
 
+    materializeClient(provider, "agent-a");
+
     await provider.closeSession("agent-a", "session-a");
     await waitForProviderQueues(provider);
     await tick();
@@ -294,6 +308,8 @@ suite("closeSession auto-creates a replacement when last tab is closed", () => {
       title: "B",
     });
 
+    materializeClient(provider, "agent-b");
+
     await provider.closeSession("agent-b", "only-remaining");
     await waitForProviderQueues(provider);
     await tick();
@@ -308,6 +324,51 @@ suite("closeSession auto-creates a replacement when last tab is closed", () => {
     assert.strictEqual(
       openSessions.get("replacement-session").agentId,
       "agent-b"
+    );
+  });
+
+  test("closing a tab whose agent client is missing still cleans up the tab", async () => {
+    // No materializeClient here: the pool has no entry for "ghost-agent"
+    // (simulates an agent whose connect failed and whose entry was removed).
+    // The close must skip the agent-side RPC and finish local cleanup instead
+    // of throwing, so the tab never gets stuck.
+    const memento = new MockMemento();
+    const mockAcpClient = createCloseSessionClient();
+    const provider = ChatViewProvider.createForTest(
+      vscode.Uri.file("/test"),
+      mockAcpClient as any,
+      memento
+    );
+    const mockView = new MockWebviewView();
+    (provider as any).view = mockView;
+
+    (provider as any).activeSessionId = "ghost-session";
+    (provider as any).activeAgentId = "ghost-agent";
+    (provider as any).openSessions.set("ghost-session", {
+      sessionId: "ghost-session",
+      agentId: "ghost-agent",
+      agentName: "Ghost Agent",
+      title: "Ghost",
+    });
+
+    await provider.closeSession("ghost-agent", "ghost-session");
+    await waitForProviderQueues(provider);
+    await tick();
+
+    // Local cleanup happened: the tab is gone (replacement auto-created).
+    assert.strictEqual(
+      (provider as any).openSessions.has("ghost-session"),
+      false,
+      "ghost tab must be closed even without a live client"
+    );
+    // No agent-side close RPC was attempted.
+    assert.ok(
+      !mockAcpClient.calls.some((c: string) => c.startsWith("close:")),
+      `should not attempt close RPC without a client, got calls: ${mockAcpClient.calls.join(", ")}`
+    );
+    assert.ok(
+      mockAcpClient.calls.includes("new"),
+      "replacement session should be auto-created"
     );
   });
 });

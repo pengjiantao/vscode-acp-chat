@@ -266,8 +266,10 @@ export function activate(context: vscode.ExtensionContext) {
   context.subscriptions.push(
     vscode.commands.registerCommand("vscode-acp-chat.forkSession", async () => {
       if (!chatProvider) return;
+      const activeSessionId = chatProvider.getActiveSessionId();
+      if (!activeSessionId) return;
       try {
-        await chatProvider.forkSession();
+        await chatProvider.forkSession(activeSessionId);
       } catch (error) {
         const message = error instanceof Error ? error.message : String(error);
         vscode.window.showInformationMessage(message);

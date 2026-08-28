@@ -250,6 +250,11 @@ export class ChatViewProvider
       clientFactory: () => clientOrPool,
     });
     const provider = new ChatViewProvider(extensionUri, pool, globalState);
+    // The test suite never registers real sessions, so seed the pool with the
+    // active agent's client up-front. Without it, helpers that lookup clients
+    // via getExistingClient (metadata reads, mode/model changes) would no-op,
+    // and close/fork paths would be treated as "agent not connected".
+    pool.getDefaultClient(provider.activeAgentId);
     provider.wireClientHandlers(clientOrPool, provider.activeAgentId);
     return provider;
   }
@@ -318,38 +323,6 @@ export class ChatViewProvider
         });
       }
     });
-  }
-
-  public get activeClient(): ACPClient {
-    return (
-      this.agentPool.getExistingClient(this.activeAgentId) ||
-      this.agentPool.getDefaultClient(this.activeAgentId)
-    );
-  }
-
-  public get acpClient(): ACPClient {
-    return this.activeClient;
-  }
-
-  public get userMessageBuffer(): string {
-    const sessionId = this.activeSessionId || "";
-    return this.userMessageBuffers.get(sessionId)?.buffer || "";
-  }
-
-  public set userMessageBuffer(val: string) {
-    const sessionId = this.activeSessionId || "";
-    let entry = this.userMessageBuffers.get(sessionId);
-    if (!entry) {
-      entry = { buffer: "", images: [] };
-      this.userMessageBuffers.set(sessionId, entry);
-    }
-    entry.buffer = val;
-  }
-
-  private getClient(agentId?: string): ACPClient | null {
-    const targetAgentId =
-      agentId || this.acpClient?.getAgentId?.() || this.activeAgentId;
-    return this.agentPool.getExistingClient(targetAgentId) || this.acpClient;
   }
 
   private wireClientHandlers(client: ACPClient, agentId: string): void {
@@ -500,11 +473,8 @@ export class ChatViewProvider
         }
 
         case "closeSession": {
-          if (message.sessionId) {
-            const tab = this.openSessions.get(message.sessionId);
-            const agentId =
-              message.agentId || tab?.agentId || this.activeAgentId;
-            await this.closeSession(agentId, message.sessionId);
+          if (message.sessionId && message.agentId) {
+            await this.closeSession(message.agentId, message.sessionId);
           }
           break;
         }
@@ -519,11 +489,10 @@ export class ChatViewProvider
             message.text !== undefined ||
             (message.images && message.images.length > 0)
           ) {
-            const agentId = message.agentId || this.activeAgentId;
-            const sessionId = message.sessionId || this.activeSessionId;
+            if (!message.sessionId || !message.agentId) break;
             await this.handleUserMessage(
-              agentId,
-              sessionId,
+              message.agentId,
+              message.sessionId,
               message.text || "",
               message.images,
               message.mentions
@@ -533,50 +502,53 @@ export class ChatViewProvider
         }
 
         case "stop": {
-          const agentId = message.agentId || this.activeAgentId;
-          const sessionId = message.sessionId || this.activeSessionId;
-          this.dismissPendingPermissions(sessionId ?? undefined);
-          this.dismissPendingElicitations(sessionId ?? undefined);
-          if (sessionId) {
-            await this.agentPool.cancelSession(agentId, sessionId);
-            this.generatingSessions.delete(sessionId);
-            this.postMessage({
-              type: "streamEnd",
-              stopReason: "cancelled",
-              agentId,
-              sessionId,
-            });
-          }
+          if (!message.sessionId || !message.agentId) break;
+          this.dismissPendingPermissions(message.sessionId);
+          this.dismissPendingElicitations(message.sessionId);
+          await this.agentPool.cancelSession(
+            message.agentId,
+            message.sessionId
+          );
+          this.generatingSessions.delete(message.sessionId);
+          this.postMessage({
+            type: "streamEnd",
+            stopReason: "cancelled",
+            agentId: message.agentId,
+            sessionId: message.sessionId,
+          });
           break;
         }
 
         case "selectMode": {
-          if (message.modeId) {
-            const agentId = message.agentId || this.activeAgentId;
-            const sessionId = message.sessionId || this.activeSessionId;
-            await this.handleModeChange(message.modeId, agentId, sessionId);
+          if (message.modeId && message.sessionId && message.agentId) {
+            await this.handleModeChange(
+              message.modeId,
+              message.agentId,
+              message.sessionId
+            );
           }
           break;
         }
 
         case "selectModel": {
-          if (message.modelId) {
-            const agentId = message.agentId || this.activeAgentId;
-            const sessionId = message.sessionId || this.activeSessionId;
-            await this.handleModelChange(message.modelId, agentId, sessionId);
+          if (message.modelId && message.sessionId && message.agentId) {
+            await this.handleModelChange(
+              message.modelId,
+              message.agentId,
+              message.sessionId
+            );
           }
           break;
         }
 
         case "selectConfigOption": {
           if (message.configId && message.value !== undefined) {
-            const agentId = message.agentId || this.activeAgentId;
-            const sessionId = message.sessionId || this.activeSessionId;
+            if (!message.sessionId || !message.agentId) break;
             await this.handleConfigOptionChange(
               message.configId,
               message.value,
-              agentId,
-              sessionId
+              message.agentId,
+              message.sessionId
             );
           }
           break;
@@ -587,9 +559,8 @@ export class ChatViewProvider
             message.modelId !== undefined &&
             message.isStarred !== undefined
           ) {
-            const agentId = message.agentId || this.activeAgentId;
-            const sessionId = message.sessionId || this.activeSessionId;
-            await this.updateAgentPreference(agentId, (pref) => {
+            if (!message.sessionId || !message.agentId) break;
+            await this.updateAgentPreference(message.agentId, (pref) => {
               const starred = new Set(pref.starredModels);
               if (message.isStarred) {
                 starred.add(message.modelId!);
@@ -598,7 +569,7 @@ export class ChatViewProvider
               }
               return { ...pref, starredModels: Array.from(starred) };
             });
-            this.sendSessionMetadata(agentId, sessionId ?? undefined);
+            this.sendSessionMetadata(message.agentId, message.sessionId);
           }
           break;
         }
@@ -692,39 +663,37 @@ export class ChatViewProvider
         }
 
         case "reviewDiff": {
-          if (message.path) {
+          if (message.path && message.sessionId) {
             await this.handleReviewDiff(message.path, message.sessionId);
           }
           break;
         }
 
         case "acceptDiff": {
-          if (message.path) {
-            const sid = message.sessionId || this.activeSessionId;
-            if (sid) this.diffManager.accept(sid, message.path);
+          if (message.path && message.sessionId) {
+            this.diffManager.accept(message.sessionId, message.path);
           }
           break;
         }
 
         case "rollbackDiff": {
-          if (message.path) {
-            const sid = message.sessionId || this.activeSessionId;
-            if (sid) await this.diffManager.rollback(sid, message.path);
+          if (message.path && message.sessionId) {
+            await this.diffManager.rollback(message.sessionId, message.path);
           }
           break;
         }
 
         case "acceptAllDiffs": {
-          const sid = message.sessionId || this.activeSessionId;
-          if (sid) this.diffManager.acceptAll(sid);
-
+          if (message.sessionId) {
+            this.diffManager.acceptAll(message.sessionId);
+          }
           break;
         }
 
         case "rollbackAllDiffs": {
-          const sid = message.sessionId || this.activeSessionId;
-          if (sid) await this.diffManager.rollbackAll(sid);
-
+          if (message.sessionId) {
+            await this.diffManager.rollbackAll(message.sessionId);
+          }
           break;
         }
       }
@@ -735,29 +704,20 @@ export class ChatViewProvider
   // Session Creation & Lifecycle
   // -------------------------------------------------------------------
 
-  public async closeCurrentSession(): Promise<void> {
-    if (this.activeSessionId) {
-      await this.closeSession(this.activeAgentId, this.activeSessionId);
-    }
-  }
-
-  public async handleNewChat(agentId?: string): Promise<void> {
-    const targetAgentId = agentId || this.activeAgentId;
-    await this.createNewSession(targetAgentId);
+  public async handleNewChat(agentId: string): Promise<void> {
+    await this.createNewSession(agentId);
   }
 
   public async handleAgentChange(agentId: string): Promise<void> {
     this.activeAgentId = agentId;
-    const client = this.acpClient;
+    const client = this.agentPool.getDefaultClient(agentId);
     const agent = getAgent(agentId) ?? {
       id: agentId,
       name: agentId,
       command: agentId,
       args: [],
     };
-    if (client) {
-      client.setAgent(agent);
-    }
+    client.setAgent(agent);
     await this.createNewSession(agentId);
   }
 
@@ -901,9 +861,9 @@ export class ChatViewProvider
     return createPromise;
   }
 
-  public async forkSession(sessionId?: string): Promise<SessionTab> {
-    const originalSessionId = sessionId || this.activeSessionId;
-    if (!originalSessionId || !this.openSessions.has(originalSessionId)) {
+  public async forkSession(sessionId: string): Promise<SessionTab> {
+    const originalSessionId = sessionId;
+    if (!this.openSessions.has(originalSessionId)) {
       throw new Error("No session available to fork");
     }
 
@@ -921,8 +881,11 @@ export class ChatViewProvider
       throw new Error("Session is busy, please wait until it is idle");
     }
 
-    const client = this.agentPool.getExistingClient(agentId) || this.acpClient;
-    const caps = client?.getAgentCapabilities();
+    const client = this.agentPool.getExistingClient(agentId);
+    if (!client) {
+      throw new Error(`Agent "${agentId}" is not connected`);
+    }
+    const caps = client.getAgentCapabilities();
     if (!caps?.sessionCapabilities?.fork) {
       throw new Error("This agent does not support fork");
     }
@@ -1125,14 +1088,17 @@ export class ChatViewProvider
     // Capture the closing tab's agent up-front so we can reuse it later if this
     // close leaves the panel with no tabs.
     const closingTab = this.openSessions.get(sessionId);
-    const closingAgentId = closingTab?.agentId ?? agentId ?? this.activeAgentId;
+    const closingAgentId = closingTab?.agentId ?? agentId;
 
     if (this.generatingSessions.has(sessionId)) {
       await this.agentPool.cancelSession(agentId, sessionId);
       this.generatingSessions.delete(sessionId);
     }
 
-    const client = this.agentPool.getExistingClient(agentId) || this.acpClient;
+    // The agent-side close/cancel is best-effort: if the agent's client is no
+    // longer in the pool (connect failure, crash, idle teardown), skip the RPC
+    // and let the local cleanup below finish — the tab must never get stuck.
+    const client = this.agentPool.getExistingClient(agentId);
     if (client) {
       const caps = client.getAgentCapabilities();
       if (caps?.sessionCapabilities?.close) {
@@ -1226,31 +1192,30 @@ export class ChatViewProvider
 
   public async loadHistorySession(
     sessionId: string,
-    agentId?: string
+    agentId: string
   ): Promise<void> {
     // 1. If already open in tabs, just activate that tab
     if (this.openSessions.has(sessionId)) {
       this.activeSessionId = sessionId;
       const tab = this.openSessions.get(sessionId);
-      if (tab) this.activeAgentId = tab.agentId;
+      const targetAgentId = tab?.agentId ?? agentId;
+      this.activeAgentId = targetAgentId;
       this.postMessage({
         type: "activeSessionChanged",
         sessionId,
       });
-      this.sendSessionMetadata(this.activeAgentId, this.activeSessionId);
-      this.sendContextUsage(this.activeAgentId, this.activeSessionId);
+      this.sendSessionMetadata(targetAgentId, sessionId);
+      this.sendContextUsage(targetAgentId, sessionId);
       return;
     }
 
-    // 2. Look up agent ID from stored record if omitted
-    let targetAgentId = agentId;
+    // 2. Resolve the title from the stored record if available
     let sessionTitle = `Session ${sessionId}`;
     const record = await this.sessionManager.findSession(sessionId);
-    if (record) {
-      targetAgentId = targetAgentId || record.agentId;
-      sessionTitle = record.title || sessionTitle;
+    if (record?.title) {
+      sessionTitle = record.title;
     }
-    targetAgentId = targetAgentId || getFirstAvailableAgent().id;
+    const targetAgentId = agentId;
     const initialAgentName = getAgent(targetAgentId)?.name || targetAgentId;
 
     const sessionTab: SessionTab = {
@@ -1406,10 +1371,6 @@ export class ChatViewProvider
       .filter((a) => a.available)
       .map((a) => a.id);
     return this.sessionManager.listAllSessions(cwd, agentIds);
-  }
-
-  public async listSessions(): Promise<SessionInfo[]> {
-    return this.listAllSessions();
   }
 
   public getOpenSession(sessionId: string): SessionTab | undefined {
@@ -1630,9 +1591,17 @@ export class ChatViewProvider
     agentId: string,
     notification: SessionNotification
   ): Promise<void> {
-    const client = this.getClient(agentId);
-    const sessionId = notification.sessionId || this.activeSessionId || "";
+    const client = this.agentPool.getExistingClient(agentId);
+    const sessionId = notification.sessionId;
     const update = notification.update;
+    if (!sessionId) {
+      // ACP requires sessionId on session/update, so a missing one is a
+      // protocol violation. Never reroute to the active tab; drop the update.
+      console.warn(
+        `[ACP] session_update without sessionId dropped (${update.sessionUpdate})`
+      );
+      return;
+    }
 
     if (update.sessionUpdate === "agent_message_chunk") {
       this.flushUserMessageBuffer(sessionId);
@@ -1836,19 +1805,18 @@ export class ChatViewProvider
     return undefined;
   }
 
-  public flushUserMessageBuffer(sessionId?: string): void {
-    const targetSessionId = sessionId || this.activeSessionId || "";
-    const entry = this.userMessageBuffers.get(targetSessionId);
+  public flushUserMessageBuffer(sessionId: string): void {
+    const entry = this.userMessageBuffers.get(sessionId);
     if (entry && entry.buffer) {
       this.postMessage({
         type: "streamEnd",
         stopReason: "end_turn",
-        sessionId: targetSessionId || undefined,
+        sessionId,
       });
       const { text, mentions } = extractMentions(entry.buffer);
       this.postMessage({
         type: "userMessage",
-        sessionId: targetSessionId || undefined,
+        sessionId,
         text,
         mentions,
       });
@@ -1859,7 +1827,7 @@ export class ChatViewProvider
 
   public async handleUserMessage(
     agentId: string,
-    sessionId: string | null,
+    sessionId: string,
     text: string,
     images: string[] = [],
     mentions: Array<{
@@ -1874,10 +1842,8 @@ export class ChatViewProvider
     const cwd = getWorkspaceRoot();
     const client = await this.agentPool.getClient(agentId, cwd);
 
-    let activeSession = sessionId
-      ? this.openSessions.get(sessionId)
-      : undefined;
-    if (sessionId && this.pendingSessionCreations.has(sessionId)) {
+    let activeSession = this.openSessions.get(sessionId);
+    if (this.pendingSessionCreations.has(sessionId)) {
       try {
         activeSession = await this.pendingSessionCreations.get(sessionId);
         sessionId = activeSession?.sessionId || sessionId;
@@ -1885,17 +1851,14 @@ export class ChatViewProvider
         return;
       }
     }
-    if (sessionId && this.pendingSessionLoads.has(sessionId)) {
+    if (this.pendingSessionLoads.has(sessionId)) {
       try {
         await this.pendingSessionLoads.get(sessionId);
       } catch {
         return;
       }
     }
-    if (!activeSession || !sessionId) {
-      activeSession = await this.createNewSession(agentId);
-      sessionId = activeSession.sessionId;
-    }
+    if (!activeSession || !this.openSessions.has(sessionId)) return;
     const resolvedSessionId = sessionId;
     if (!this.openSessions.has(resolvedSessionId)) return;
 
@@ -1994,24 +1957,17 @@ export class ChatViewProvider
     }
   }
 
-  public sendSessionMetadata(agentId?: string, sessionId?: string): void {
-    const targetSessionId = sessionId || this.activeSessionId;
-    const targetAgentId =
-      agentId ||
-      (targetSessionId
-        ? this.openSessions.get(targetSessionId)?.agentId
-        : undefined) ||
-      this.activeAgentId;
-    const client = this.getClient(targetAgentId);
-    const metadata = client?.getSessionMetadata(targetSessionId!);
+  public sendSessionMetadata(agentId: string, sessionId: string): void {
+    const client = this.agentPool.getExistingClient(agentId);
+    const metadata = client?.getSessionMetadata(sessionId);
 
-    const prefs = this.getAgentPreferences(targetAgentId);
+    const prefs = this.getAgentPreferences(agentId);
     const starredModels = prefs.starredModels || [];
 
     this.postMessage({
       type: "sessionMetadata",
-      agentId: targetAgentId,
-      sessionId: targetSessionId ?? undefined,
+      agentId,
+      sessionId,
       modes: metadata?.modes || null,
       models: metadata?.models || null,
       genericConfigOptions: metadata?.genericConfigOptions || [],
@@ -2021,15 +1977,15 @@ export class ChatViewProvider
   }
 
   public sendContextUsage(agentId: string, sessionId: string): void {
-    const client = this.getClient(agentId);
+    const client = this.agentPool.getExistingClient(agentId);
     const metadata = client?.getSessionMetadata(sessionId);
     const usage =
       metadata?.lastUsageUpdate || client?.getLastUsageUpdate(sessionId);
 
     this.postMessage({
       type: "contextUsage",
-      agentId: agentId,
-      sessionId: sessionId ?? undefined,
+      agentId,
+      sessionId,
       used: usage ? usage.used : null,
       size: usage ? usage.size : null,
       cost: usage ? usage.cost : null,
@@ -2040,7 +1996,7 @@ export class ChatViewProvider
     agentId: string,
     sessionId: string
   ): Promise<void> {
-    const client = this.getClient(agentId);
+    const client = this.agentPool.getExistingClient(agentId);
     if (!client) return;
 
     const pref = this.getAgentPreferences(agentId);
@@ -2085,7 +2041,7 @@ export class ChatViewProvider
     agentId: string,
     sessionId: string
   ): Set<string> {
-    const client = this.getClient(agentId);
+    const client = this.agentPool.getExistingClient(agentId);
     const metadata = client?.getSessionMetadata(sessionId);
     const ids = new Set<string>();
     if (metadata?.genericConfigOptions) {
@@ -2103,7 +2059,7 @@ export class ChatViewProvider
     agentId: string,
     sessionId: string
   ): Promise<void> {
-    const client = this.getClient(agentId);
+    const client = this.agentPool.getExistingClient(agentId);
     if (!client) return;
 
     const pref = this.getAgentPreferences(agentId);
@@ -2121,18 +2077,18 @@ export class ChatViewProvider
 
   public async handleModeChange(
     modeId: string,
-    agentId: string = this.acpClient?.getAgentId?.() || this.activeAgentId,
-    sessionId: string | null = this.activeSessionId
+    agentId: string,
+    sessionId: string
   ): Promise<void> {
-    const client = this.getClient(agentId);
+    const client = this.agentPool.getExistingClient(agentId);
     if (client) {
       try {
-        await client.setMode(modeId, sessionId ?? undefined);
+        await client.setMode(modeId, sessionId);
         await this.updateAgentPreference(agentId, (pref) => ({
           ...pref,
           modeId,
         }));
-        this.sendSessionMetadata(agentId, sessionId ?? undefined);
+        this.sendSessionMetadata(agentId, sessionId);
       } catch (error) {
         console.error("[Chat] Failed to set mode:", error);
       }
@@ -2141,19 +2097,19 @@ export class ChatViewProvider
 
   public async handleModelChange(
     modelId: string,
-    agentId: string = this.acpClient?.getAgentId?.() || this.activeAgentId,
-    sessionId: string | null = this.activeSessionId
+    agentId: string,
+    sessionId: string
   ): Promise<void> {
-    const client = this.getClient(agentId);
+    const client = this.agentPool.getExistingClient(agentId);
     if (client) {
       try {
-        await client.setModel(modelId, sessionId ?? undefined);
+        await client.setModel(modelId, sessionId);
         await this.updateAgentPreference(agentId, (pref) => ({
           ...pref,
           modelId,
         }));
-        await this.restorePerModelConfigOptions(modelId, agentId, sessionId!);
-        this.sendSessionMetadata(agentId, sessionId ?? undefined);
+        await this.restorePerModelConfigOptions(modelId, agentId, sessionId);
+        this.sendSessionMetadata(agentId, sessionId);
       } catch (error) {
         console.error("[Chat] Failed to set model:", error);
       }
@@ -2163,16 +2119,16 @@ export class ChatViewProvider
   public async handleConfigOptionChange(
     configId: string,
     value: string,
-    agentId: string = this.acpClient?.getAgentId?.() || this.activeAgentId,
-    sessionId: string | null = this.activeSessionId
+    agentId: string,
+    sessionId: string
   ): Promise<void> {
-    const client = this.getClient(agentId);
+    const client = this.agentPool.getExistingClient(agentId);
     if (client) {
       try {
-        await client.setConfigOption(configId, value, sessionId ?? undefined);
+        await client.setConfigOption(configId, value, sessionId);
         const thoughtLevelIds = this.getThoughtLevelConfigOptionIds(
           agentId,
-          sessionId!
+          sessionId
         );
         await this.updateAgentPreference(agentId, (pref) => {
           const updated: AgentPreference = {
@@ -2192,7 +2148,7 @@ export class ChatViewProvider
           }
           return updated;
         });
-        this.sendSessionMetadata(agentId, sessionId ?? undefined);
+        this.sendSessionMetadata(agentId, sessionId);
       } catch (error) {
         console.error("[Chat] Failed to set config option:", error);
       }
@@ -2215,26 +2171,17 @@ export class ChatViewProvider
     agentId: string,
     updater: (current: AgentPreference) => AgentPreference
   ): Promise<void> {
-    const targetId =
-      agentId || this.acpClient?.getAgentId?.() || this.activeAgentId;
     const all: AgentPreferences = {
       ...((this.globalState.get<AgentPreferences>(
         AGENT_PREFS_KEY
       ) as AgentPreferences) || {}),
     };
-    const current = all[targetId] || {
+    const current = all[agentId] || {
       configOptionValues: {},
       starredModels: [],
     };
-    all[targetId] = updater(current);
+    all[agentId] = updater(current);
     await this.globalState.update(AGENT_PREFS_KEY, all);
-  }
-
-  public async updateCurrentAgentPreference(
-    updater: (current: AgentPreference) => AgentPreference
-  ): Promise<void> {
-    const targetId = this.acpClient?.getAgentId?.() || this.activeAgentId;
-    await this.updateAgentPreference(targetId, updater);
   }
 
   private handleClearChat(): void {
@@ -2309,6 +2256,7 @@ export class ChatViewProvider
       this.permissionQueue.push({
         id: requestId,
         agentId,
+        sessionId: params.sessionId,
         params,
         resolver: resolve,
       });
@@ -2316,7 +2264,7 @@ export class ChatViewProvider
       this.postMessage({
         type: "permissionRequest",
         agentId,
-        sessionId: this.activeSessionId ?? undefined,
+        sessionId: params.sessionId,
         requestId,
         toolCallId: params?.toolCall?.toolCallId,
         toolCall: {
@@ -2346,11 +2294,20 @@ export class ChatViewProvider
       params = agentIdOrParams;
     }
 
+    // The SDK carries a sessionId only on the session-scoped elicitation
+    // variant; attribute other modes to the session that was active when the
+    // agent asked (that agent's request is what triggered the elicitation).
+    const requestSessionId =
+      (params as CreateElicitationRequest & { sessionId?: string }).sessionId ??
+      this.activeSessionId ??
+      undefined;
+
     return new Promise((resolve) => {
       const requestId = `elic-${Date.now()}-${Math.random().toString(36).substr(2, 9)}`;
       this.elicitationQueue.push({
         id: requestId,
         agentId,
+        sessionId: requestSessionId,
         elicitationId:
           params?.mode === "url"
             ? (params as CreateElicitationRequest & { elicitationId?: string })
@@ -2363,7 +2320,7 @@ export class ChatViewProvider
       this.postMessage({
         type: "elicitationRequest",
         agentId,
-        sessionId: this.activeSessionId ?? undefined,
+        sessionId: requestSessionId,
         requestId,
         message: params?.message,
         mode: params?.mode,
@@ -2393,34 +2350,34 @@ export class ChatViewProvider
     });
   }
 
-  private dismissPendingPermissions(sessionId?: string): void {
+  private dismissPendingPermissions(sessionId: string): void {
     for (const pending of this.permissionQueue) {
-      if (!sessionId || pending.sessionId === sessionId) {
+      if (pending.sessionId === sessionId) {
         pending.resolver({ outcome: { outcome: "cancelled" } });
       }
     }
-    this.permissionQueue = sessionId
-      ? this.permissionQueue.filter((p) => p.sessionId !== sessionId)
-      : [];
+    this.permissionQueue = this.permissionQueue.filter(
+      (p) => p.sessionId !== sessionId
+    );
     this.postMessage({ type: "permissionCleared", sessionId });
   }
 
-  private dismissPendingElicitations(sessionId?: string): void {
+  private dismissPendingElicitations(sessionId: string): void {
     for (const pending of this.elicitationQueue) {
-      if (!sessionId || pending.sessionId === sessionId) {
+      if (pending.sessionId === sessionId) {
         pending.resolver({ action: "cancel" });
       }
     }
-    this.elicitationQueue = sessionId
-      ? this.elicitationQueue.filter((p) => p.sessionId !== sessionId)
-      : [];
+    this.elicitationQueue = this.elicitationQueue.filter(
+      (p) => p.sessionId !== sessionId
+    );
     this.postMessage({ type: "elicitationCleared", sessionId });
   }
 
   private rememberToolCallMetadata(
     update: ToolCallMetadataUpdate,
-    agentId?: string,
-    sessionId?: string
+    agentId: string,
+    sessionId: string
   ): void {
     let state = this.toolCalls.get(update.toolCallId);
     if (!state) {
@@ -2444,13 +2401,10 @@ export class ChatViewProvider
 
   private async handleReviewDiff(
     path: string,
-    sessionId?: string
+    sessionId: string
   ): Promise<void> {
-    const targetSessionId = sessionId || this.activeSessionId || undefined;
     let change: import("../acp/diff-manager").FileChange | undefined;
-    if (targetSessionId) {
-      change = this.diffManager.getChange(targetSessionId, path);
-    }
+    change = this.diffManager.getChange(sessionId, path);
     if (!change) {
       // fallback to any session (handles legacy or cross-session preview)
       change =
