@@ -4,7 +4,11 @@ import * as fs from "fs";
 import * as path from "path";
 import { JSDOM, DOMWindow } from "jsdom";
 import { WebviewController, initWebview } from "../views/webview/main";
-import { getRequiredElement } from "../views/webview/widget/dom";
+import {
+  getRequiredElement,
+  isEditableElement,
+  isClickOnSelection,
+} from "../views/webview/widget/dom";
 import { StatePersistenceService } from "../views/webview/state-persistence";
 import { renderDiff } from "../views/webview/widget/diff-render";
 import type {
@@ -5549,6 +5553,216 @@ suite("Webview", () => {
       controller.handleMessage({ type: "elicitationCleared" });
 
       assert.strictEqual(blocks().length, 0);
+    });
+  });
+
+  suite("Context Menu Restrictions", () => {
+    test("isEditableElement correctly identifies editable elements", () => {
+      const dom = new JSDOM(
+        `<!DOCTYPE html><body>
+          <input type="text" id="text-input" />
+          <textarea id="textarea-input"></textarea>
+          <select id="select-input"><option>1</option></select>
+          <div id="contenteditable-div" contenteditable="true">
+            <span id="child-span">text</span>
+          </div>
+          <button id="normal-button">Click</button>
+          <div id="normal-div">Normal div</div>
+        </body>`,
+        { url: "https://localhost" }
+      );
+      const doc = dom.window.document;
+
+      assert.strictEqual(
+        isEditableElement(doc.getElementById("text-input")),
+        true
+      );
+      assert.strictEqual(
+        isEditableElement(doc.getElementById("textarea-input")),
+        true
+      );
+      assert.strictEqual(
+        isEditableElement(doc.getElementById("select-input")),
+        true
+      );
+      assert.strictEqual(
+        isEditableElement(doc.getElementById("contenteditable-div")),
+        true
+      );
+      assert.strictEqual(
+        isEditableElement(doc.getElementById("child-span")),
+        true
+      );
+      assert.strictEqual(
+        isEditableElement(doc.getElementById("normal-button")),
+        false
+      );
+      assert.strictEqual(
+        isEditableElement(doc.getElementById("normal-div")),
+        false
+      );
+      assert.strictEqual(isEditableElement(null), false);
+    });
+
+    test("isClickOnSelection detects selection and coordinate bounds", () => {
+      const dom = new JSDOM(
+        `<!DOCTYPE html><body>
+          <p id="para">Sample selectable text</p>
+        </body>`,
+        { url: "https://localhost" }
+      );
+      const doc = dom.window.document;
+      const win = dom.window as unknown as Window;
+      const para = doc.getElementById("para")!;
+
+      // No selection
+      const event1 = new dom.window.MouseEvent("contextmenu", {
+        bubbles: true,
+        cancelable: true,
+        clientX: 50,
+        clientY: 50,
+      });
+      assert.strictEqual(isClickOnSelection(event1, win), false);
+
+      // Create selection on para
+      const range = doc.createRange();
+      range.selectNodeContents(para);
+      const sel = win.getSelection()!;
+      sel.removeAllRanges();
+      sel.addRange(range);
+
+      // Mock getClientRects on range for coordinate testing
+      range.getClientRects = () =>
+        [
+          {
+            left: 20,
+            right: 100,
+            top: 10,
+            bottom: 30,
+            width: 80,
+            height: 20,
+          },
+        ] as unknown as DOMRectList;
+
+      // Click inside rect bounds
+      const insideEvent = new dom.window.MouseEvent("contextmenu", {
+        bubbles: true,
+        cancelable: true,
+        clientX: 50,
+        clientY: 20,
+      });
+      assert.strictEqual(isClickOnSelection(insideEvent, win), true);
+
+      // Click outside rect bounds
+      const outsideEvent = new dom.window.MouseEvent("contextmenu", {
+        bubbles: true,
+        cancelable: true,
+        clientX: 150,
+        clientY: 200,
+      });
+      assert.strictEqual(isClickOnSelection(outsideEvent, win), false);
+    });
+
+    test("webview prevents contextmenu on normal elements without selection", () => {
+      const { doc, elements } = setupController();
+      const event = new doc.defaultView!.MouseEvent("contextmenu", {
+        bubbles: true,
+        cancelable: true,
+      });
+      elements.welcomeView.dispatchEvent(event);
+      assert.strictEqual(event.defaultPrevented, true);
+    });
+
+    test("webview allows contextmenu on editable chat input element", () => {
+      const { doc, elements } = setupController();
+      const event = new doc.defaultView!.MouseEvent("contextmenu", {
+        bubbles: true,
+        cancelable: true,
+      });
+      elements.inputEl.dispatchEvent(event);
+      assert.strictEqual(event.defaultPrevented, false);
+    });
+
+    test("webview allows contextmenu on native input elements", () => {
+      const { doc } = setupController();
+      const input = doc.createElement("input");
+      input.type = "text";
+      doc.body.appendChild(input);
+
+      const event = new doc.defaultView!.MouseEvent("contextmenu", {
+        bubbles: true,
+        cancelable: true,
+      });
+      input.dispatchEvent(event);
+      assert.strictEqual(event.defaultPrevented, false);
+    });
+
+    test("webview allows contextmenu on selected text", () => {
+      const { doc, window } = setupController();
+      const messageDiv = doc.createElement("div");
+      messageDiv.textContent = "Selected message text";
+      doc.body.appendChild(messageDiv);
+
+      const range = doc.createRange();
+      range.selectNodeContents(messageDiv);
+      const sel = window.getSelection()!;
+      sel.removeAllRanges();
+      sel.addRange(range);
+
+      range.getClientRects = () =>
+        [
+          {
+            left: 10,
+            right: 100,
+            top: 10,
+            bottom: 30,
+            width: 90,
+            height: 20,
+          },
+        ] as unknown as DOMRectList;
+
+      const event = new window.MouseEvent("contextmenu", {
+        bubbles: true,
+        cancelable: true,
+        clientX: 50,
+        clientY: 20,
+      });
+      messageDiv.dispatchEvent(event);
+      assert.strictEqual(event.defaultPrevented, false);
+    });
+
+    test("webview prevents contextmenu when clicking outside active selection", () => {
+      const { doc, window, elements } = setupController();
+      const messageDiv = doc.createElement("div");
+      messageDiv.textContent = "Selected message text";
+      doc.body.appendChild(messageDiv);
+
+      const range = doc.createRange();
+      range.selectNodeContents(messageDiv);
+      const sel = window.getSelection()!;
+      sel.removeAllRanges();
+      sel.addRange(range);
+
+      range.getClientRects = () =>
+        [
+          {
+            left: 10,
+            right: 100,
+            top: 10,
+            bottom: 30,
+            width: 90,
+            height: 20,
+          },
+        ] as unknown as DOMRectList;
+
+      const event = new window.MouseEvent("contextmenu", {
+        bubbles: true,
+        cancelable: true,
+        clientX: 300,
+        clientY: 400,
+      });
+      elements.welcomeView.dispatchEvent(event);
+      assert.strictEqual(event.defaultPrevented, true);
     });
   });
 });

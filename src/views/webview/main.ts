@@ -1,6 +1,7 @@
 import { TooltipManager } from "./widget/tooltip";
 import { showConfirmDialog } from "./widget/confirm-dialog";
 import { PermissionDialog } from "./widget/permission-dialog";
+import { isEditableElement, isClickOnSelection } from "./widget/dom";
 import { AuxiliaryPanelsComponent } from "./component/auxiliary-panels";
 import { InputPanelComponent } from "./component/input-panel";
 import { MessageListComponent } from "./component/message-list";
@@ -497,6 +498,13 @@ export class WebviewController implements MessageHandler {
           }
         })
     );
+
+    this.ctx.doc.addEventListener("contextmenu", (e: MouseEvent) => {
+      if (isEditableElement(e.target) || isClickOnSelection(e, this.ctx.win)) {
+        return;
+      }
+      e.preventDefault();
+    });
   }
 
   private resetChatState(): void {
