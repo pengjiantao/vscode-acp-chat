@@ -56,10 +56,6 @@ interface WebviewMessage {
     | "selectMode"
     | "selectModel"
     | "selectConfigOption"
-    | "connect"
-    | "newChat"
-    | "clearChat"
-    | "copyMessage"
     | "searchFiles"
     | "openFile"
     | "permissionResponse"
@@ -74,8 +70,7 @@ interface WebviewMessage {
     | "confirmActionResponse"
     | "switchSession"
     | "closeSession"
-    | "showOpenSessions"
-    | "getAgents";
+    | "showOpenSessions";
   text?: string;
   modeId?: string;
   modelId?: string;
@@ -442,23 +437,6 @@ export class ChatViewProvider
           break;
         }
 
-        case "getAgents": {
-          this.postMessage({
-            type: "availableAgents",
-            agents: getAgentsWithStatus(),
-          });
-          break;
-        }
-
-        case "newChat": {
-          if (message.agentId) {
-            await this.createNewSession(message.agentId);
-          } else {
-            await this.showNewChatQuickPick();
-          }
-          break;
-        }
-
         case "switchSession": {
           if (message.sessionId && this.openSessions.has(message.sessionId)) {
             this.activeSessionId = message.sessionId;
@@ -646,19 +624,6 @@ export class ChatViewProvider
 
         case "openFile": {
           await this.handleOpenFile(message);
-          break;
-        }
-
-        case "copyMessage": {
-          if (message.text) {
-            await vscode.env.clipboard.writeText(message.text);
-            vscode.window.showInformationMessage("Message copied to clipboard");
-          }
-          break;
-        }
-
-        case "clearChat": {
-          this.handleClearChat();
           break;
         }
 
