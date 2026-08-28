@@ -19,7 +19,7 @@ import { getRequiredElement } from "../widget/dom";
 const NESTED_SCROLL_SELECTOR =
   ".diff-content, .tool-output, .diff-summary-list, .detail-input, .thought-content";
 
-type MessageType = "user" | "assistant" | "error" | "system";
+type MessageType = "user" | "assistant" | "error";
 
 /**
  * One streaming assistant message. Each distinct ACP `messageId` owns a
@@ -944,9 +944,7 @@ export class MessageListComponent implements MessageHandler {
         ? "Your message"
         : type === "assistant"
           ? "Agent response"
-          : type === "error"
-            ? "Error message"
-            : "System message";
+          : "Error message";
     messageEl.setAttribute("aria-label", label);
 
     if (text) {

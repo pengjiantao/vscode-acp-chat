@@ -67,7 +67,6 @@ interface WebviewMessage {
     | "acceptAllDiffs"
     | "rollbackAllDiffs"
     | "toggleModelStar"
-    | "confirmActionResponse"
     | "switchSession"
     | "closeSession"
     | "showOpenSessions";
@@ -97,9 +96,6 @@ interface WebviewMessage {
     string | number | boolean | Array<string>
   >;
   elicitationId?: string;
-  confirmed?: boolean;
-  action?: string;
-  actionLabel?: string;
   checkExists?: boolean;
   sessionId?: string;
   agentId?: string;
@@ -222,11 +218,6 @@ export class ChatViewProvider
   }>((item) => this.handleSessionUpdate(item.agentId, item.notification));
 
   private webviewPostNotifier = new AsyncSerialQueue();
-
-  private pendingConfirmations = new Map<
-    string,
-    (confirmed: boolean) => void
-  >();
 
   private generatingSessions = new Set<string>();
 
@@ -413,11 +404,6 @@ export class ChatViewProvider
     webviewView.webview.onDidReceiveMessage(async (message: WebviewMessage) => {
       switch (message.type) {
         case "ready": {
-          this.postMessage({
-            type: "availableAgents",
-            agents: getAgentsWithStatus(),
-          });
-
           if (this.openSessions.size === 0) {
             await this.createNewSession(this.activeAgentId);
           } else {
@@ -591,17 +577,6 @@ export class ChatViewProvider
               this.elicitationQueue = this.elicitationQueue.filter(
                 (p) => p.id !== message.requestId
               );
-            }
-          }
-          break;
-        }
-
-        case "confirmActionResponse": {
-          if (message.requestId && message.confirmed !== undefined) {
-            const resolver = this.pendingConfirmations.get(message.requestId);
-            if (resolver) {
-              resolver(message.confirmed);
-              this.pendingConfirmations.delete(message.requestId);
             }
           }
           break;

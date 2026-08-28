@@ -157,15 +157,6 @@ export interface SessionTab {
   newSession?: boolean;
 }
 
-export interface AgentItem {
-  id: string;
-  name: string;
-  command: string;
-  args?: string[];
-  available: boolean;
-  description?: string;
-}
-
 // ---------------------------------------------------------------------------
 // Extension → webview message
 // ---------------------------------------------------------------------------
@@ -197,7 +188,6 @@ export interface ExtensionMessage {
   activeSessionId?: string | null;
   session?: SessionTab;
   newSession?: boolean;
-  agents?: AgentItem[];
   modes?: {
     availableModes: Array<{
       id: string;
@@ -284,8 +274,6 @@ export interface ExtensionMessage {
   used?: number | null;
   size?: number | null;
   cost?: { amount: number; currency: string } | null;
-  action?: string;
-  actionLabel?: string;
   /** Elicitation (agent → user question) payloads. */
   message?: string;
   mode?: "form" | "url";

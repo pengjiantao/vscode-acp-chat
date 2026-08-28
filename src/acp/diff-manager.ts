@@ -12,15 +12,14 @@ export const LEGACY_SESSION = "__legacy__";
 export class DiffManager {
   // TODO: Diff state is not restored after webview reload.
   //
-  // Chain of events:
+  // Historical failure chain:
   // 1. Webview reload -> DiffSummary constructor restores diffChanges from vscode.getState() [OK]
   // 2. Webview sends "ready" -> Extension replies with "agentChanged"
   // 3. Webview handles "agentChanged" -> resetChatState() -> clearDiff() -> wipes restored diff [FAIL]
   //
-  // Root cause: "agentChanged" is sent on every webview ready (in ChatView.onDidReceiveMessage),
-  // but the webview treats it as an "agent switch", triggering a full chat state reset.
-  // Need to distinguish "initial sync" from "real agent switch", or rethink the
-  // agentChanged semantics. To be addressed in a future architecture refactor.
+  // The `agentChanged` message has since been removed from the extension host, so the
+  // ready handshake no longer triggers a chat-state reset and the restored diff survives.
+  // Keep this in mind if any future lifecycle change reintroduces a "reset on ready" path.
   // NOTE: Per-session isolation does not yet address this TODO; it only prevents cross-session bleed.
   // Per-session isolation: outer key is sessionId, inner key is file path
   private sessionChanges: Map<string, Map<string, FileChange>> = new Map();

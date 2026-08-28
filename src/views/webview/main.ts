@@ -1,5 +1,4 @@
 import { TooltipManager } from "./widget/tooltip";
-import { showConfirmDialog } from "./widget/confirm-dialog";
 import { PermissionDialog } from "./widget/permission-dialog";
 import { isEditableElement, isClickOnSelection } from "./widget/dom";
 import { AuxiliaryPanelsComponent } from "./component/auxiliary-panels";
@@ -332,9 +331,6 @@ export class WebviewController implements MessageHandler {
         }
         return;
 
-      case "availableAgents":
-        return;
-
       case "sessionIdChanged":
         if (msg.oldSessionId && msg.newSessionId) {
           if (this.activeSessionId === msg.oldSessionId) {
@@ -395,33 +391,9 @@ export class WebviewController implements MessageHandler {
         this.inputPanel.setLoading(false);
         return;
 
-      case "system":
-        if (msg.text) this.messageList.addMessage(msg.text, "system");
-        return;
-
-      case "agentChanged":
-        if (msg.agentName) {
-          this.inputPanel.setPlaceholder(msg.agentName);
-        }
-        this.resetChatState();
-        return;
-
       case "chatCleared":
         this.resetChatState();
         return;
-
-      case "confirmAction": {
-        const actionLabel = msg.actionLabel || msg.action || "this action";
-        return showConfirmDialog(this.ctx.doc, actionLabel).then(
-          (confirmed) => {
-            this.ctx.vscode.postMessage({
-              type: "confirmActionResponse",
-              requestId: msg.requestId,
-              confirmed,
-            });
-          }
-        );
-      }
 
       case "permissionRequest":
         if (msg.requestId && msg.toolCall && msg.options) {

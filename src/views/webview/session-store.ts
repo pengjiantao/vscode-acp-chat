@@ -414,20 +414,6 @@ export class SessionStore {
         changedKeys.push("isGenerating");
         break;
 
-      case "sessionTitleChanged":
-        if (msg.title) {
-          session.title = msg.title;
-          changedKeys.push("title");
-        }
-        break;
-
-      case "sessionInfoUpdate":
-        if (msg.title) {
-          session.title = msg.title;
-          changedKeys.push("title");
-        }
-        break;
-
       case "sessionUpdated":
         if (msg.title) {
           session.title = msg.title;

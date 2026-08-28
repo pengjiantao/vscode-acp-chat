@@ -73,7 +73,7 @@ export class SessionToolbarComponent implements MessageHandler {
     // Note: availableCommands is NOT registered here — the controller
     // forwards it directly to messageList and inputPanel.
     ctx.messageRouter.registerMany(
-      ["sessionMetadata", "modeUpdate", "modelUpdate", "contextUsage"],
+      ["sessionMetadata", "modeUpdate", "contextUsage"],
       this
     );
   }
@@ -88,9 +88,6 @@ export class SessionToolbarComponent implements MessageHandler {
         return this.updateMetadata(msg);
       case "modeUpdate":
         if (msg.modeId) this.modeDropdown?.setValue(msg.modeId);
-        return;
-      case "modelUpdate":
-        if (msg.modelId) this.modelDropdown?.setValue(msg.modelId);
         return;
       case "contextUsage":
         return this.updateContextUsage(msg);
