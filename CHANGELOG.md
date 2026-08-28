@@ -2,6 +2,33 @@
 
 All notable changes to this project will be documented in this file. See [standard-version](https://github.com/conventional-changelog/standard-version) for commit guidelines.
 
+## [2.3.0](https://github.com/pengjiantao/vscode-acp-chat/compare/v2.2.0...v2.3.0) (2026-08-28)
+
+### Features
+
+- **acp:** pass additional workspace directories to sessions ([1c0df07](https://github.com/pengjiantao/vscode-acp-chat/commit/1c0df07d3769db39daef8d2f1c1c801211d73531))
+- **acp:** reject terminal waitForExit with RequestCancelled when the agent cancels the request ([88a613e](https://github.com/pengjiantao/vscode-acp-chat/commit/88a613e13a8bef70259d595760a3ab482af4530e))
+- **chat:** handle ACP plan_update/plan_removed session updates ([e402edb](https://github.com/pengjiantao/vscode-acp-chat/commit/e402edbee53a01daab5f8734d79c81bb9e92f1e3))
+
+### Bug Fixes
+
+- **acp:** deduplicate concurrent agent connects to prevent ACP connection closed ([bb0a2b6](https://github.com/pengjiantao/vscode-acp-chat/commit/bb0a2b6ea634c1e2fac3a270672a78cd7f70c1c6))
+- **agents:** capture interactive shell PATH for command discovery ([260f26a](https://github.com/pengjiantao/vscode-acp-chat/commit/260f26a2a8dc8e5985e7679b1b7d907f37d1ccd2))
+- **chat:** route tool completions to owning session instead of active tab ([ccccd97](https://github.com/pengjiantao/vscode-acp-chat/commit/ccccd97ee0e2b8c5382e9fc4511475806da0b274))
+- **webview:** re-pin message list to bottom on tab switch ([cbb09f4](https://github.com/pengjiantao/vscode-acp-chat/commit/cbb09f4ccb6471e4c6671a3e8519e50d50d5c8bd))
+
+### Performance Improvements
+
+- **agents:** replace where/which subprocesses with filesystem PATH scan and cache detection ([37be5fa](https://github.com/pengjiantao/vscode-acp-chat/commit/37be5fab1278ee5b01c5d52aaaa478137ae2dc0a))
+
+### Code Refactoring
+
+- **chat:** make handleSessionUpdate take an explicit agentId ([6a9c265](https://github.com/pengjiantao/vscode-acp-chat/commit/6a9c2650612958ef967ff1499ec1f4b52c92d395))
+- **chat:** remove unused session handlers and capability getters ([02607ef](https://github.com/pengjiantao/vscode-acp-chat/commit/02607efff186f0c4ab8755160eec8dd96353b1fd))
+- **chat:** require explicit agentId in permission and elicitation handlers ([76a30a4](https://github.com/pengjiantao/vscode-acp-chat/commit/76a30a4498dbbfea13ffb24c76cd9b7834f8e8d5))
+- **chat:** require explicit sessionId/agentId and remove implicit fallbacks ([907438a](https://github.com/pengjiantao/vscode-acp-chat/commit/907438ad2d8b6dc002cfcfc15889494debec6094))
+- **chat:** unify mode/model/config handler signatures and remove agent fallbacks ([254a4a6](https://github.com/pengjiantao/vscode-acp-chat/commit/254a4a6c8338452358a93b3632fee59af9af8f50))
+
 ## [2.2.0](https://github.com/pengjiantao/vscode-acp-chat/compare/v2.1.1...v2.2.0) (2026-08-26)
 
 ### Features
