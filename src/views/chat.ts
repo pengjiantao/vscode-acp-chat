@@ -704,23 +704,6 @@ export class ChatViewProvider
   // Session Creation & Lifecycle
   // -------------------------------------------------------------------
 
-  public async handleNewChat(agentId: string): Promise<void> {
-    await this.createNewSession(agentId);
-  }
-
-  public async handleAgentChange(agentId: string): Promise<void> {
-    this.activeAgentId = agentId;
-    const client = this.agentPool.getDefaultClient(agentId);
-    const agent = getAgent(agentId) ?? {
-      id: agentId,
-      name: agentId,
-      command: agentId,
-      args: [],
-    };
-    client.setAgent(agent);
-    await this.createNewSession(agentId);
-  }
-
   public async createNewSession(agentId: string): Promise<SessionTab> {
     const tempSessionId = `pending-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`;
     const agent = getAgent(agentId);
@@ -1373,10 +1356,6 @@ export class ChatViewProvider
     return this.sessionManager.listAllSessions(cwd, agentIds);
   }
 
-  public getOpenSession(sessionId: string): SessionTab | undefined {
-    return this.openSessions.get(sessionId);
-  }
-
   /** Returns the session ID of the currently active tab, or null if no tab is active. */
   public getActiveSessionId(): string | null {
     return this.activeSessionId;
@@ -1385,14 +1364,6 @@ export class ChatViewProvider
   /** Returns the agent ID associated with the currently active tab. */
   public getActiveAgentId(): string {
     return this.activeAgentId;
-  }
-
-  public getSupportsLoadSession(): boolean {
-    return this.sessionManager.supportsLoadSession;
-  }
-
-  public getSupportsDeleteSession(): boolean {
-    return this.sessionManager.supportsDeleteSession;
   }
 
   /**

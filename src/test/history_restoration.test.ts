@@ -212,7 +212,7 @@ suite("History Restoration Order Integration", () => {
       title: "Current",
     });
 
-    await (provider as any).handleNewChat("test-agent");
+    await provider.createNewSession("test-agent");
     await waitForProviderQueues(provider);
 
     const lifecycleCalls = mockAcpClient.calls.filter(
@@ -238,7 +238,7 @@ suite("History Restoration Order Integration", () => {
       title: "Current",
     });
 
-    await (provider as any).handleAgentChange("opencode");
+    await provider.createNewSession("opencode");
     await waitForProviderQueues(provider);
 
     const lifecycleCalls = mockAcpClient.calls.filter(
