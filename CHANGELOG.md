@@ -2,6 +2,22 @@
 
 All notable changes to this project will be documented in this file. See [standard-version](https://github.com/conventional-changelog/standard-version) for commit guidelines.
 
+## [2.4.0](https://github.com/pengjiantao/vscode-acp-chat/compare/v2.3.0...v2.4.0) (2026-08-28)
+
+### Features
+
+- **webview:** disable context menu except on input elements and text selection ([eb6dfb9](https://github.com/pengjiantao/vscode-acp-chat/commit/eb6dfb9f6cf722b5a6cf88c30affd301d22b59e5))
+
+### Bug Fixes
+
+- **webview:** deduplicate edit tool output and add beautified json fallback ([4f76f40](https://github.com/pengjiantao/vscode-acp-chat/commit/4f76f40b578645ed0aa725ee69e1dbd1a71ac040))
+- **webview:** prevent scroll chaining to ancestor containers on message and tab scroll ([d01455b](https://github.com/pengjiantao/vscode-acp-chat/commit/d01455b80e30bd18240948c33b734014d6f1b915))
+
+### Code Refactoring
+
+- **chat:** remove dead webview listeners and availableAgents message ([f7138fd](https://github.com/pengjiantao/vscode-acp-chat/commit/f7138fd24c48fc206061862080e6526f8d6034e8))
+- **chat:** remove unused webview message handlers ([a5df227](https://github.com/pengjiantao/vscode-acp-chat/commit/a5df227f84ebe5a16ba13cf8b9e5fd356a012ee5))
+
 ## [2.3.0](https://github.com/pengjiantao/vscode-acp-chat/compare/v2.2.0...v2.3.0) (2026-08-28)
 
 ### Features
