@@ -58,7 +58,7 @@ export function mergePathEntries(
  */
 let cachedShellPath: string | null = null;
 
-function getShellPath(): string {
+export function getShellPath(): string {
   if (cachedShellPath !== null) {
     return cachedShellPath;
   }

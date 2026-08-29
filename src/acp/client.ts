@@ -61,7 +61,7 @@ import {
   isAgentAvailable,
   getFirstAvailableAgent,
 } from "./agents";
-import { getGlobalBinPaths } from "../utils/bin-paths";
+import { getGlobalBinPaths, getShellPath } from "../utils/bin-paths";
 import { killProcessTree, DEFAULT_NPX_ENV } from "../utils/process-utils";
 import {
   serializeMentionsWithContext,
@@ -682,7 +682,10 @@ export class ACPClient {
       // Build the PATH including global bin directories
       const globalBinPaths = getGlobalBinPaths();
       const pathEnvName = process.platform === "win32" ? "Path" : "PATH";
-      const existingPath = process.env[pathEnvName] || "";
+      // Must match the PATH used by isCommandAvailable() during detection,
+      // otherwise an agent found only via shell startup files (.bashrc) shows
+      // as available but fails to spawn with ENOENT.
+      const existingPath = getShellPath();
       const separator = process.platform === "win32" ? ";" : ":";
 
       const newPath = [...globalBinPaths, existingPath]

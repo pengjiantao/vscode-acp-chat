@@ -1,6 +1,7 @@
 /* eslint-disable @typescript-eslint/no-explicit-any */
 import * as assert from "assert";
 import { ChildProcess } from "child_process";
+import * as path from "path";
 import * as vscode from "vscode";
 import {
   ACPClient,
@@ -12,6 +13,7 @@ import {
   type SpawnFunction,
 } from "../acp/client";
 import { getAgent } from "../acp/agents";
+import { getShellPath } from "../utils/bin-paths";
 import { createMockProcess } from "./mocks/acp-server";
 import type {
   ReadTextFileRequest,
@@ -120,6 +122,48 @@ suite("ACPClient with Mock Server", () => {
       assert.strictEqual(client.getState(), "connected");
       assert.ok(response);
       assert.deepStrictEqual(states, ["connecting", "connected"]);
+    });
+
+    test("should spawn with the shell-aware PATH used for detection", async () => {
+      let spawnOptions: { env?: Record<string, string> } | undefined;
+      const localSpawn: SpawnFunction = (_command, _args, options) => {
+        spawnOptions = options as { env?: Record<string, string> };
+        return createMockProcess({}) as unknown as ChildProcess;
+      };
+
+      const localClient = new ACPClient({
+        agentConfig: {
+          id: "mock-agent",
+          name: "Mock Agent",
+          command: "mock",
+          args: [],
+        },
+        spawn: localSpawn,
+        skipAvailabilityCheck: true,
+      });
+
+      try {
+        await localClient.connect();
+      } finally {
+        localClient.dispose();
+      }
+
+      const pathEnvName = process.platform === "win32" ? "Path" : "PATH";
+      const spawnPath = (spawnOptions?.env?.[pathEnvName] || "").split(
+        path.delimiter
+      );
+      // Detection (isCommandAvailable) resolves commands against the shell
+      // PATH, so spawning must use the same one. Otherwise an agent that is
+      // only on the shell PATH (added by .bashrc/.zshrc) is reported as
+      // available but fails to spawn with ENOENT.
+      for (const dir of getShellPath().split(path.delimiter)) {
+        if (dir) {
+          assert.ok(
+            spawnPath.includes(dir),
+            `spawn PATH should include shell PATH entry "${dir}"`
+          );
+        }
+      }
     });
 
     test("should advertise elicitation client capabilities on initialize", async () => {
