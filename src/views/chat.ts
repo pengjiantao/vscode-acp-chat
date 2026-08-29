@@ -781,6 +781,15 @@ export class ChatViewProvider
     const originalTab = this.openSessions.get(originalSessionId)!;
     const agentId = originalTab.agentId;
 
+    const stored = await this.sessionManager.findSession(originalSessionId);
+    const isNew =
+      isNewSession(originalTab) || (stored ? isNewSession(stored) : false);
+    if (isNew) {
+      throw new Error(
+        "Cannot fork a new session. Please send some messages before forking."
+      );
+    }
+
     // Idle check
     if (
       this.generatingSessions.has(originalSessionId) ||

@@ -480,6 +480,54 @@ suite("Fork Session Frontend Copy", () => {
       "plan_removed in forked session should post planComplete"
     );
   });
+
+  test("rejects fork when session is marked as newSession in openSessions", async () => {
+    const client = createForkClient({ loadSession: false });
+    const { provider } = setupProvider(client as any);
+
+    const tab = (provider as any).openSessions.get("orig-session");
+    tab.newSession = true;
+
+    await assert.rejects(
+      async () => {
+        await provider.forkSession("orig-session");
+      },
+      (err: Error) => {
+        assert.match(
+          err.message,
+          /Cannot fork a new session. Please send some messages before forking./
+        );
+        return true;
+      }
+    );
+  });
+
+  test("rejects fork when session is marked as newSession in sessionManager", async () => {
+    const client = createForkClient({ loadSession: false });
+    const { provider } = setupProvider(client as any);
+
+    // Tab does not explicitly have newSession: true, but stored record has newSession: true
+    await (provider as any).sessionManager.recordSession(
+      "test-agent",
+      "orig-session",
+      "/test",
+      "Original",
+      { newSession: true }
+    );
+
+    await assert.rejects(
+      async () => {
+        await provider.forkSession("orig-session");
+      },
+      (err: Error) => {
+        assert.match(
+          err.message,
+          /Cannot fork a new session. Please send some messages before forking./
+        );
+        return true;
+      }
+    );
+  });
 });
 
 // ---------------------------------------------------------------------------
