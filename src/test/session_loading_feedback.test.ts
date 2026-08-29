@@ -66,6 +66,7 @@ const html = `<!DOCTYPE html>
   <div id="chat-input-area">
     <div id="input-container">
       <div id="command-autocomplete" role="listbox"></div>
+      <div id="history-popup" role="listbox"></div>
       <div id="input" contenteditable="true"></div>
     </div>
     <div id="options-bar">

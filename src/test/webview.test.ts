@@ -85,6 +85,7 @@ function createWebviewHTML(): string {
   <div id="chat-input-area">
     <div id="input-container">
       <div id="command-autocomplete" role="listbox"></div>
+      <div id="history-popup" role="listbox"></div>
       <div id="input" contenteditable="true"></div>
     </div>
     <div id="options-bar">
@@ -144,6 +145,7 @@ function getElements(doc: Document): WebviewElements {
   const inputPanel = {
     inputEl: getRequiredElement(doc, "input"),
     commandAutocomplete: getRequiredElement(doc, "command-autocomplete"),
+    historyPopup: getRequiredElement(doc, "history-popup"),
     attachImageBtn: getRequiredElement<HTMLButtonElement>(doc, "attach-image"),
     imagePreviewPopover: getRequiredElement(doc, "image-preview-popover"),
     sendBtn: getRequiredElement<HTMLButtonElement>(doc, "send"),
@@ -1089,6 +1091,213 @@ suite("Webview", () => {
       assert.ok(
         messages.some((m: unknown) => (m as { type: string }).type === "ready")
       );
+    });
+
+    suite("prompt history recall", () => {
+      function findMessage(type: string): Record<string, any> | undefined {
+        return mockVsCode
+          ._getMessages()
+          .find((m: unknown) => (m as { type: string }).type === type) as
+          Record<string, any> | undefined;
+      }
+
+      const recalledEntry = {
+        ts: 1,
+        segments: [
+          {
+            kind: "command",
+            command: "/review",
+            description: "Review changes",
+          },
+          { kind: "text", text: "check " },
+          {
+            kind: "mention",
+            mention: { name: "a.ts", path: "/w/a.ts", type: "file" },
+          },
+        ],
+      };
+
+      function deliverHistory(): void {
+        controller.handleMessage({
+          type: "promptHistory",
+          agentId: "test-agent",
+          entries: [recalledEntry],
+        } as never);
+      }
+
+      function pressKey(key: string): void {
+        elements.inputEl.dispatchEvent(
+          new window.KeyboardEvent("keydown", {
+            key,
+            bubbles: true,
+            cancelable: true,
+          })
+        );
+      }
+
+      function popup(): HTMLElement {
+        return elements.inputPanel.historyPopup;
+      }
+
+      test("activating a session requests that agent's history", () => {
+        establishSession(controller);
+        const request = findMessage("getPromptHistory");
+        assert.ok(request, "getPromptHistory posted");
+        assert.strictEqual(request.agentId, "test-agent");
+      });
+
+      test("send() records an entry with faithful segments", () => {
+        establishSession(controller);
+        // Build the input DOM directly — chip insertion points depend on
+        // live selection state, which JSDOM does not model like a browser.
+        elements.inputEl.appendChild(document.createTextNode("fix "));
+        elements.inputEl.appendChild(
+          controller.chipRenderer.renderMentionChip(
+            {
+              name: "test.ts",
+              path: "/path/to/test.ts",
+              type: "file",
+              content: "console.log('test')",
+            },
+            false
+          )
+        );
+        elements.inputEl.appendChild(document.createTextNode(" "));
+        controller.inputPanel.send();
+
+        const sent = findMessage("sendMessage");
+        assert.ok(sent, "sendMessage posted");
+        assert.strictEqual(sent.text, "fix __MENTION_0__");
+        assert.strictEqual(sent.history.segments.length, 3);
+        assert.deepStrictEqual(sent.history.segments[0], {
+          kind: "text",
+          text: "fix ",
+        });
+        assert.strictEqual(sent.history.segments[1].kind, "mention");
+        assert.strictEqual(
+          sent.history.segments[1].mention.path,
+          "/path/to/test.ts"
+        );
+        assert.deepStrictEqual(sent.history.segments[2], {
+          kind: "text",
+          text: " ",
+        });
+      });
+
+      test("ArrowUp opens the popup and Enter recalls the entry with chips restored", () => {
+        establishSession(controller);
+        deliverHistory();
+
+        pressKey("ArrowUp");
+        assert.ok(popup().classList.contains("visible"), "popup visible");
+        assert.strictEqual(popup().querySelectorAll(".history-item").length, 1);
+
+        pressKey("Enter");
+
+        assert.ok(
+          !popup().classList.contains("visible"),
+          "popup closed after recall"
+        );
+        assert.ok(
+          !findMessage("sendMessage"),
+          "recall must not send the message"
+        );
+
+        const commandChip = elements.inputEl.querySelector(
+          ".command-chip"
+        ) as HTMLElement;
+        assert.ok(commandChip, "command chip restored");
+        assert.strictEqual(commandChip.dataset.command, "/review");
+
+        const mentionChip = elements.inputEl.querySelector(
+          ".mention-chip"
+        ) as HTMLElement;
+        assert.ok(mentionChip, "mention chip restored");
+        assert.strictEqual(mentionChip.dataset.name, "a.ts");
+        assert.strictEqual(mentionChip.dataset.path, "/w/a.ts");
+        assert.ok(
+          elements.inputEl.textContent!.includes("check"),
+          "text segment restored"
+        );
+
+        // Round trip: sending the recalled content reproduces the entry
+        // (plus the trailing space node that follows every chip).
+        controller.inputPanel.send();
+        const sent = findMessage("sendMessage");
+        assert.ok(sent, "recalled content can be sent again");
+        assert.strictEqual(sent.text, "/review check __MENTION_0__");
+        assert.strictEqual(sent.history.segments.length, 4);
+        assert.deepStrictEqual(sent.history.segments[0], {
+          kind: "command",
+          command: "/review",
+          description: "Review changes",
+        });
+        assert.deepStrictEqual(sent.history.segments[3], {
+          kind: "text",
+          text: " ",
+        });
+      });
+
+      test("popup lists newest first and starts on the newest entry", () => {
+        establishSession(controller);
+        controller.handleMessage({
+          type: "promptHistory",
+          agentId: "test-agent",
+          entries: [
+            { ts: 1, segments: [{ kind: "text", text: "oldest message" }] },
+            { ts: 2, segments: [{ kind: "text", text: "middle message" }] },
+            { ts: 3, segments: [{ kind: "text", text: "newest message" }] },
+          ],
+        } as never);
+
+        pressKey("ArrowUp");
+        const items = popup().querySelectorAll(".history-item");
+        assert.strictEqual(items.length, 3);
+        assert.strictEqual(
+          items[0]!.getAttribute("title"),
+          "newest message",
+          "top item is the newest entry"
+        );
+        assert.ok(
+          items[0]!.classList.contains("selected"),
+          "newest entry starts selected"
+        );
+
+        pressKey("Enter");
+        assert.strictEqual(elements.inputEl.textContent, "newest message");
+
+        // Reopen, step down to the next-older entry, recall it.
+        pressKey("ArrowUp");
+        pressKey("ArrowDown");
+        pressKey("Enter");
+        assert.strictEqual(elements.inputEl.textContent, "middle message");
+      });
+
+      test("Escape closes the popup without clearing the input", () => {
+        establishSession(controller);
+        deliverHistory();
+        elements.inputEl.appendChild(document.createTextNode("keep me"));
+
+        pressKey("ArrowUp");
+        assert.ok(popup().classList.contains("visible"), "popup visible");
+
+        pressKey("Escape");
+        assert.ok(!popup().classList.contains("visible"), "popup closed");
+        assert.strictEqual(elements.inputEl.textContent, "keep me");
+      });
+
+      test("typing closes the popup", () => {
+        establishSession(controller);
+        deliverHistory();
+
+        pressKey("ArrowUp");
+        assert.ok(popup().classList.contains("visible"), "popup visible");
+
+        elements.inputEl.dispatchEvent(
+          new window.Event("input", { bubbles: true })
+        );
+        assert.ok(!popup().classList.contains("visible"), "popup closed");
+      });
     });
 
     suite("addMessage", () => {

@@ -20,6 +20,7 @@ import {
   type SessionInfo,
 } from "../acp/session-manager";
 import { DocumentSyncManager } from "../acp/document-sync";
+import { PromptHistoryStore } from "./prompt-history-store";
 import { extractMentions } from "../utils/mention-serializer";
 import { AsyncSerialQueue, AsyncSerialProcessor } from "../utils/async-queue";
 import { withTimeout } from "../utils/async";
@@ -148,6 +149,7 @@ export class ChatViewProvider
   private globalState: vscode.Memento;
   private agentPool: AgentPool;
   private sessionManager: LocalSessionManager;
+  private promptHistory: PromptHistoryStore;
   private diffManager: DiffManager;
   private fileHandler: FileHandler;
   private terminalHandler: TerminalHandler;
@@ -224,6 +226,7 @@ export class ChatViewProvider
     globalState: vscode.Memento
   ) {
     this.globalState = globalState;
+    this.promptHistory = new PromptHistoryStore(globalState);
     this.diffManager = new DiffManager();
     this.fileHandler = new FileHandler(this.diffManager);
     this.terminalHandler = new TerminalHandler();
@@ -434,6 +437,9 @@ export class ChatViewProvider
             (message.images && message.images.length > 0)
           ) {
             if (!message.sessionId || !message.agentId) break;
+            if (message.history) {
+              this.promptHistory.add(message.agentId, message.history);
+            }
             await this.handleUserMessage(
               message.agentId,
               message.sessionId,
@@ -441,6 +447,17 @@ export class ChatViewProvider
               message.images,
               message.mentions
             );
+          }
+          break;
+        }
+
+        case "getPromptHistory": {
+          if (message.agentId) {
+            this.postMessage({
+              type: "promptHistory",
+              agentId: message.agentId,
+              entries: this.promptHistory.get(message.agentId),
+            });
           }
           break;
         }
@@ -2637,6 +2654,7 @@ export class ChatViewProvider
   <div id="chat-input-area">
     <div id="input-container">
       <div id="command-autocomplete" role="listbox" aria-label="Slash commands"></div>
+      <div id="history-popup" role="listbox" aria-label="Prompt history"></div>
       <div
         id="input"
         class="input-rich"

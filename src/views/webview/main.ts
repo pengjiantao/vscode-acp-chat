@@ -167,6 +167,14 @@ export class WebviewController implements MessageHandler {
 
     if (next) {
       this.activeAgentId = next.agentId;
+
+      // Pull this agent's recorded prompt history so ArrowUp recall has
+      // data; responses are keyed by agentId inside the input panel.
+      this.ctx.vscode.postMessage({
+        type: "getPromptHistory",
+        agentId: next.agentId,
+      });
+
       this.tabBar.setActiveSession(sessionId);
       this.inputPanel.setPlaceholder(next.agentName || next.agentId);
 
@@ -432,6 +440,12 @@ export class WebviewController implements MessageHandler {
         if (msg.commands && Array.isArray(msg.commands)) {
           this.messageList.setAvailableCommands(msg.commands);
           this.inputPanel.setAvailableCommands(msg.commands);
+        }
+        return;
+
+      case "promptHistory":
+        if (msg.agentId && Array.isArray(msg.entries)) {
+          this.inputPanel.setHistory(msg.agentId, msg.entries);
         }
         return;
 

@@ -1,8 +1,16 @@
-import type { InputPanelElements, Mention, ExtensionMessage } from "../types";
+import type {
+  InputPanelElements,
+  Mention,
+  ExtensionMessage,
+  PromptHistoryEntry,
+  PromptHistorySegment,
+} from "../types";
+import { MAX_PROMPT_HISTORY } from "../types";
 import type { WebviewContext } from "../context";
 import type { MessageHandler } from "../message-router";
 import { ChipRendererComponent } from "./chip-renderer";
 import { AutocompleteComponent } from "./autocomplete";
+import { HistoryPopupComponent } from "./history-popup";
 import { getRequiredElement } from "../widget/dom";
 
 type PasteEventLike = {
@@ -24,9 +32,11 @@ export class InputPanelComponent implements MessageHandler {
   readonly elements: InputPanelElements;
   readonly chipRenderer: ChipRendererComponent;
   readonly autocomplete: AutocompleteComponent;
+  readonly historyPopup: HistoryPopupComponent;
 
   private isGenerating = false;
   private isLoading = false;
+  private historyByAgent = new Map<string, PromptHistoryEntry[]>();
 
   constructor(
     private ctx: WebviewContext,
@@ -40,6 +50,7 @@ export class InputPanelComponent implements MessageHandler {
     this.elements = options?.elements ?? {
       inputEl: getRequiredElement(ctx.doc, "input"),
       commandAutocomplete: getRequiredElement(ctx.doc, "command-autocomplete"),
+      historyPopup: getRequiredElement(ctx.doc, "history-popup"),
       attachImageBtn: getRequiredElement<HTMLButtonElement>(
         ctx.doc,
         "attach-image"
@@ -68,6 +79,11 @@ export class InputPanelComponent implements MessageHandler {
         commandAutocomplete: this.elements.commandAutocomplete,
       },
       (result) => this.handleAutocompleteSelection(result)
+    );
+
+    this.historyPopup = new HistoryPopupComponent(
+      this.elements.historyPopup,
+      (entry) => this.fillFromEntry(entry)
     );
 
     // Register for addMention messages.
@@ -146,6 +162,7 @@ export class InputPanelComponent implements MessageHandler {
 
   restoreInputState(state?: { html: string }): void {
     this.elements.inputEl.innerHTML = state?.html || "";
+    this.historyPopup.hide();
     this.adjustHeight();
     this.updateInputState();
   }
@@ -219,12 +236,14 @@ export class InputPanelComponent implements MessageHandler {
   send(): void {
     if (this.isGenerating || this.isLoading) return;
 
-    const msg = this.collectMessage();
+    const segments = this.collectSegments();
+    const msg = segmentsToMessage(segments);
     if (!msg) return;
 
     const sessionCtx = this.ctx.getSessionContext?.();
     if (!sessionCtx) return;
 
+    const history: PromptHistoryEntry = { ts: Date.now(), segments };
     this.ctx.vscode.postMessage({
       type: "sendMessage",
       text: msg.text,
@@ -232,7 +251,14 @@ export class InputPanelComponent implements MessageHandler {
       mentions: msg.mentions,
       sessionId: sessionCtx.sessionId,
       agentId: sessionCtx.agentId,
+      history,
     });
+
+    const list = [
+      ...(this.historyByAgent.get(sessionCtx.agentId) ?? []),
+      history,
+    ].slice(-MAX_PROMPT_HISTORY);
+    this.historyByAgent.set(sessionCtx.agentId, list);
 
     this.clearInput();
     this.updateInputState();
@@ -244,11 +270,20 @@ export class InputPanelComponent implements MessageHandler {
     });
   }
 
+  /**
+   * Replace the recorded entries for one agent (host response to
+   * `getPromptHistory`).
+   */
+  setHistory(agentId: string, entries: PromptHistoryEntry[]): void {
+    this.historyByAgent.set(agentId, entries);
+  }
+
   clearInput(): void {
     this.elements.inputEl.innerHTML = "";
     this.adjustHeight();
     this.focus();
     this.autocomplete.hide();
+    this.historyPopup.hide();
     // Hide image preview
     const popover = this.ctx.doc.getElementById("image-preview-popover");
     if (popover) popover.style.display = "none";
@@ -298,57 +333,157 @@ export class InputPanelComponent implements MessageHandler {
     this.updateInputState();
   }
 
+  // -------------------------------------------------------------------
+  // Private helpers
+  // -------------------------------------------------------------------
+
   /**
-   * Parse the input element DOM and return structured message data.
-   * Extracts mentions, images, commands, and text from the contenteditable
-   * input surface.
+   * Walk the top-level nodes of the input and record them as an ordered
+   * segment sequence — the faithful shape used both for the send payload
+   * (via {@link segmentsToMessage}) and for history recall.
    */
-  collectMessage(): {
-    text: string;
-    images: string[];
-    mentions: Mention[];
-  } | null {
+  private collectSegments(): PromptHistorySegment[] {
     const inputEl = this.elements.inputEl;
-    const mentions: Mention[] = [];
-    const images: string[] = [];
-    let text = "";
+    const segments: PromptHistorySegment[] = [];
+
+    const appendText = (text: string) => {
+      const last = segments[segments.length - 1];
+      if (last && last.kind === "text") {
+        last.text += text;
+      } else {
+        segments.push({ kind: "text", text });
+      }
+    };
 
     inputEl.childNodes.forEach((node) => {
       if (node.nodeType === Node.TEXT_NODE) {
-        text += node.textContent;
+        appendText(node.textContent ?? "");
       } else if (node.nodeType === Node.ELEMENT_NODE) {
         const el = node as HTMLElement;
         if (el.classList.contains("mention-chip")) {
-          const mention = this.parseMentionFromChip(el);
-          const type = mention.type;
-          const dataUrl = mention.dataUrl;
-
-          if (type === "image" && dataUrl) {
-            images.push(dataUrl);
-          }
-
-          const idx = mentions.length;
-          mentions.push(mention);
-          text += `__MENTION_${idx}__`;
+          segments.push({
+            kind: "mention",
+            mention: this.parseMentionFromChip(el),
+          });
         } else if (el.classList.contains("command-chip")) {
-          text += el.dataset.command || "";
+          segments.push({
+            kind: "command",
+            command: el.dataset.command || "",
+            description: el.getAttribute("acp-title") || undefined,
+          });
         } else if (el.tagName === "BR") {
-          text += "\n";
+          appendText("\n");
         } else {
-          text += el.textContent;
+          appendText(el.textContent ?? "");
         }
       }
     });
 
-    text = text.trim();
-    if (!text && images.length === 0) return null;
-
-    return { text, images, mentions };
+    return segments;
   }
 
-  // -------------------------------------------------------------------
-  // Private helpers
-  // -------------------------------------------------------------------
+  /**
+   * Rebuild the input content from a recorded entry: text nodes with `<br>`
+   * line breaks, mention/command chips re-rendered through the chip renderer
+   * so their interactivity and data attributes are fully restored. Caret is
+   * placed at the end.
+   */
+  private fillFromEntry(entry: PromptHistoryEntry): void {
+    const { doc, win } = this.ctx;
+    const inputEl = this.elements.inputEl;
+    inputEl.innerHTML = "";
+
+    const fragment = doc.createDocumentFragment();
+    let textBuffer = "";
+    const flushText = () => {
+      const parts = textBuffer.split("\n");
+      parts.forEach((part, i) => {
+        if (i > 0) fragment.appendChild(doc.createElement("br"));
+        if (part) fragment.appendChild(doc.createTextNode(part));
+      });
+      textBuffer = "";
+    };
+
+    for (const segment of entry.segments) {
+      if (segment.kind === "text") {
+        textBuffer += segment.text;
+      } else {
+        flushText();
+        const chip =
+          segment.kind === "mention"
+            ? this.chipRenderer.renderMentionChip(segment.mention, false)
+            : this.chipRenderer.renderCommandChip(
+                segment.command,
+                segment.description,
+                false
+              );
+        // Mirror insertChipElement: a trailing space keeps neighbouring text
+        // apart and gives the caret a landing spot after the chip.
+        fragment.appendChild(chip);
+        fragment.appendChild(doc.createTextNode(" "));
+      }
+    }
+    flushText();
+    inputEl.appendChild(fragment);
+
+    this.autocomplete.hide();
+    this.historyPopup.hide();
+    this.adjustHeight();
+    this.focus();
+
+    // Focus before positioning the caret: focusing an unfocused input can
+    // reset the selection to the start.
+    const selection = win.getSelection();
+    if (selection) {
+      const range = doc.createRange();
+      range.selectNodeContents(inputEl);
+      range.collapse(false);
+      selection.removeAllRanges();
+      selection.addRange(range);
+    }
+
+    this.updateInputState();
+    this.saveState();
+  }
+
+  /** Recorded entries for the active session's agent, oldest first. */
+  private getHistoryForActiveAgent(): PromptHistoryEntry[] {
+    const agentId = this.ctx.getSessionContext?.()?.agentId;
+    return (agentId && this.historyByAgent.get(agentId)) || [];
+  }
+
+  /**
+   * Whether the caret sits on the first visual line of the input (or the
+   * input is empty) — the condition for ArrowUp to open history recall.
+   */
+  private isCaretOnFirstLine(): boolean {
+    const { doc, win } = this.ctx;
+    const inputEl = this.elements.inputEl;
+    const hasContent =
+      (inputEl.textContent && inputEl.textContent.length > 0) ||
+      inputEl.querySelector(".mention-chip, .command-chip");
+    if (!hasContent) return true;
+
+    const selection = win.getSelection();
+    if (!selection || selection.rangeCount === 0) return true;
+    const caretRange = selection.getRangeAt(0);
+    if (!caretRange.collapsed) return false;
+
+    // Compare the caret box against the first-line box; both are collapsed
+    // ranges so they share the same measurement quirks. When a box is
+    // unavailable (e.g. caret right after a <br>, or a host without layout
+    // measurement like JSDOM) err on the side of allowing recall — opening
+    // the popup never destroys the input content.
+    if (typeof caretRange.getClientRects !== "function") return true;
+    const firstLineRange = doc.createRange();
+    firstLineRange.selectNodeContents(inputEl);
+    firstLineRange.collapse(true);
+    if (typeof firstLineRange.getClientRects !== "function") return true;
+    const caretRect = caretRange.getClientRects()[0];
+    const firstRect = firstLineRange.getClientRects()[0];
+    if (!caretRect || !firstRect) return true;
+    return caretRect.top - firstRect.top < firstRect.height * 0.75;
+  }
 
   private parseMentionFromChip(el: HTMLElement): Mention {
     return {
@@ -429,6 +564,30 @@ export class InputPanelComponent implements MessageHandler {
         return;
       }
 
+      // Then the history popup, which owns Enter/Escape while visible so a
+      // recall cannot accidentally send or clear the input.
+      if (this.historyPopup.handleKeyDown(e)) {
+        return;
+      }
+
+      // ArrowUp opens history recall when the caret is at the top of the
+      // input; it moves the caret normally otherwise.
+      if (
+        e.key === "ArrowUp" &&
+        !e.altKey &&
+        !e.ctrlKey &&
+        !e.metaKey &&
+        !e.isComposing
+      ) {
+        const entries = this.getHistoryForActiveAgent();
+        if (entries.length > 0 && this.isCaretOnFirstLine()) {
+          e.preventDefault();
+          this.autocomplete.hide();
+          this.historyPopup.show(entries);
+        }
+        return;
+      }
+
       if (
         e.key === "Enter" &&
         !e.shiftKey &&
@@ -448,6 +607,7 @@ export class InputPanelComponent implements MessageHandler {
     inputEl.addEventListener("input", () => {
       this.adjustHeight();
       this.autocomplete.update();
+      this.historyPopup.hide();
       this.saveState();
       this.updateInputState();
     });
@@ -462,6 +622,7 @@ export class InputPanelComponent implements MessageHandler {
       );
       if (!insertedText) return;
       this.autocomplete.update();
+      this.historyPopup.hide();
       this.saveState();
       this.updateInputState();
     });
@@ -581,4 +742,44 @@ export class InputPanelComponent implements MessageHandler {
     }
     range.deleteContents();
   }
+}
+
+/** Structured send payload derived from the input DOM. */
+interface CollectedMessage {
+  text: string;
+  images: string[];
+  mentions: Mention[];
+}
+
+/**
+ * Derive the send payload from input segments. Mentions get `__MENTION_N__`
+ * placeholders in the text in encounter order; image chips also feed the
+ * separate `images` array; command chips are inlined as their command string.
+ */
+function segmentsToMessage(
+  segments: PromptHistorySegment[]
+): CollectedMessage | null {
+  const mentions: Mention[] = [];
+  const images: string[] = [];
+  let text = "";
+
+  for (const segment of segments) {
+    if (segment.kind === "text") {
+      text += segment.text;
+    } else if (segment.kind === "mention") {
+      const mention = segment.mention;
+      if (mention.type === "image" && mention.dataUrl) {
+        images.push(mention.dataUrl);
+      }
+      text += `__MENTION_${mentions.length}__`;
+      mentions.push(mention);
+    } else {
+      text += segment.command;
+    }
+  }
+
+  text = text.trim();
+  if (!text && images.length === 0) return null;
+
+  return { text, images, mentions };
 }

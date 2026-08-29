@@ -209,7 +209,7 @@ const html = `<!DOCTYPE html>
   <div id="typing-indicator"><div class="zed-loader"><div></div><div></div><div></div></div></div>
   <div id="diff-summary-container"></div>
   <div id="chat-input-area">
-    <div id="input-container"><div id="command-autocomplete"></div><div id="input" contenteditable="true"></div></div>
+    <div id="input-container"><div id="command-autocomplete"></div><div id="history-popup"></div><div id="input" contenteditable="true"></div></div>
     <div id="options-bar">
       <div id="left-options">
         <button id="attach-image"></button>

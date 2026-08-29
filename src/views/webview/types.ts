@@ -138,6 +138,29 @@ export interface Mention {
 }
 
 // ---------------------------------------------------------------------------
+// Prompt history
+// ---------------------------------------------------------------------------
+
+/** Maximum recorded inputs kept per agent; the oldest are dropped first. */
+export const MAX_PROMPT_HISTORY = 50;
+
+/**
+ * One top-level node of a recorded input, kept as an ordered sequence so a
+ * recalled entry can rebuild the exact chip layout (plain text alone would
+ * lose the boundaries of command chips).
+ */
+export type PromptHistorySegment =
+  | { kind: "text"; text: string }
+  | { kind: "mention"; mention: Mention }
+  | { kind: "command"; command: string; description?: string };
+
+/** A single recalled input snapshot, persisted per agent by the host. */
+export interface PromptHistoryEntry {
+  ts: number;
+  segments: PromptHistorySegment[];
+}
+
+// ---------------------------------------------------------------------------
 // Multi-session & Tab types
 // ---------------------------------------------------------------------------
 
@@ -510,6 +533,13 @@ export interface ElicitationClearedMessage {
   sessionId: string;
 }
 
+/** Response to `getPromptHistory`: the agent's recorded input snapshots. */
+export interface PromptHistoryMessage {
+  type: "promptHistory";
+  agentId: string;
+  entries: PromptHistoryEntry[];
+}
+
 /**
  * Union of all message shapes the extension host may post to the webview.
  * The `type` field discriminates the variant, so host senders get
@@ -550,7 +580,8 @@ export type ExtensionMessage =
   | PermissionClearedMessage
   | ElicitationRequestMessage
   | ElicitationCompleteMessage
-  | ElicitationClearedMessage;
+  | ElicitationClearedMessage
+  | PromptHistoryMessage;
 
 export interface ContextUsageUpdate {
   used: number;
@@ -579,10 +610,18 @@ export interface SendMessageMessage {
   mentions: Mention[];
   sessionId: string;
   agentId: string;
+  /** Snapshot of the sent input, recorded by the host for history recall. */
+  history?: PromptHistoryEntry;
 }
 
 export interface ReadyMessage {
   type: "ready";
+}
+
+/** Ask the host for the recorded prompt history of one agent. */
+export interface GetPromptHistoryMessage {
+  type: "getPromptHistory";
+  agentId: string;
 }
 
 export interface SelectModeMessage {
@@ -706,6 +745,7 @@ export interface ShowOpenSessionsMessage {
 export type WebviewMessage =
   | SendMessageMessage
   | ReadyMessage
+  | GetPromptHistoryMessage
   | SelectModeMessage
   | SelectModelMessage
   | SelectConfigOptionMessage
@@ -784,6 +824,7 @@ export interface SessionToolbarElements {
 export interface InputPanelElements {
   inputEl: HTMLElement;
   commandAutocomplete: HTMLElement;
+  historyPopup: HTMLElement;
   attachImageBtn: HTMLButtonElement;
   imagePreviewPopover: HTMLElement;
   sendBtn: HTMLButtonElement;
