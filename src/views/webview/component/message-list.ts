@@ -995,6 +995,24 @@ export class MessageListComponent implements MessageHandler {
     );
   }
 
+  /**
+   * Appends a message to a specific session's container, falling back to the
+   * active session when no sessionId is given. Used for messages that target
+   * a background session (e.g. a failed session creation while another tab
+   * is visible).
+   */
+  addMessageForSession(
+    sessionId: string | undefined,
+    text: string,
+    type: MessageType
+  ): HTMLElement {
+    return this.addMessageToSession(
+      this.getOrCreateSessionState(sessionId),
+      text,
+      type
+    );
+  }
+
   updateViewState(): void {
     const active = this.sessionStates.get(this.activeSessionId || "default");
     const hasLoading = Boolean(active?.isLoading);

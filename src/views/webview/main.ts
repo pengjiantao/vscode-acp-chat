@@ -213,6 +213,12 @@ export class WebviewController implements MessageHandler {
         });
       }
 
+      // Restore slash commands cached from this session's last metadata
+      // update; the host's sessionMetadata reply refreshes it if stale.
+      const commands = next.commands ?? [];
+      this.messageList.setAvailableCommands(commands);
+      this.inputPanel.setAvailableCommands(commands);
+
       // Restore plan & diff summary
       if (next.plan && next.plan.entries) {
         this.auxiliaryPanels.showPlan(next.plan.entries);
@@ -233,6 +239,8 @@ export class WebviewController implements MessageHandler {
       this.inputPanel.restoreInputState();
       this.inputPanel.setGenerating(false);
       this.inputPanel.setLoading(false);
+      this.messageList.setAvailableCommands([]);
+      this.inputPanel.setAvailableCommands([]);
       this.auxiliaryPanels.hidePlan();
       this.auxiliaryPanels.clearDiff();
     }
@@ -397,15 +405,36 @@ export class WebviewController implements MessageHandler {
         return;
 
       case "error":
-        if (msg.text) this.messageList.addMessage(msg.text, "error");
-        this.inputPanel.setGenerating(false);
-        this.inputPanel.setLoading(false);
-        this.inputPanel.focus();
+        // Creation/load failures report the failing session's id — route the
+        // transcript entry there instead of the visible tab, and only reset
+        // input state when the active session is the one that failed.
+        if (msg.text) {
+          this.messageList.addMessageForSession(
+            msg.sessionId,
+            msg.text,
+            "error"
+          );
+        }
+        if (!msg.sessionId || msg.sessionId === this.activeSessionId) {
+          this.inputPanel.setGenerating(false);
+          this.inputPanel.setLoading(false);
+          this.inputPanel.focus();
+        }
         return;
 
       case "agentError":
-        if (msg.text) this.messageList.addMessage(msg.text, "error");
-        this.inputPanel.setLoading(false);
+        // Stderr is process-global: it can surface while another tab is
+        // active and carry that session's id — route it like "error".
+        if (msg.text) {
+          this.messageList.addMessageForSession(
+            msg.sessionId,
+            msg.text,
+            "error"
+          );
+        }
+        if (!msg.sessionId || msg.sessionId === this.activeSessionId) {
+          this.inputPanel.setLoading(false);
+        }
         return;
 
       case "chatCleared":
@@ -428,6 +457,12 @@ export class WebviewController implements MessageHandler {
         return;
 
       case "sessionMetadata": {
+        // The toolbar and command list are shared across tabs — only the
+        // active session may drive them. Background payloads are kept by
+        // the SessionStore and restored by switchActiveSession.
+        if (this.activeSessionId && msg.sessionId !== this.activeSessionId) {
+          return;
+        }
         this.sessionToolbar.updateMetadata(msg);
         if (msg.commands && Array.isArray(msg.commands)) {
           this.messageList.setAvailableCommands(msg.commands);
@@ -437,6 +472,9 @@ export class WebviewController implements MessageHandler {
       }
 
       case "availableCommands":
+        if (this.activeSessionId && msg.sessionId !== this.activeSessionId) {
+          return;
+        }
         if (msg.commands && Array.isArray(msg.commands)) {
           this.messageList.setAvailableCommands(msg.commands);
           this.inputPanel.setAvailableCommands(msg.commands);
