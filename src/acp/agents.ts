@@ -129,6 +129,20 @@ export const AGENTS: AgentConfig[] = [
     args: ["--acp"],
     description: "CodeBuddy AI pair programmer",
   },
+  {
+    id: "qoder",
+    name: "Qoder",
+    command: "qoder",
+    args: ["--acp"],
+    description: "Qoder CLI agent (international)",
+  },
+  {
+    id: "qoder-cn",
+    name: "Qoder CN",
+    command: "qodercn",
+    args: ["--acp"],
+    description: "Qoder CLI CN agent (China)",
+  },
 ];
 
 /**

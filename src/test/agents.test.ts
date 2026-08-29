@@ -39,6 +39,18 @@ suite("agents", () => {
       assert.ok(claude, "claude-code agent should exist");
       assert.strictEqual(claude?.command, "npx");
     });
+
+    test("should include qoder and qoder-cn agents", () => {
+      const qoder = AGENTS.find((a) => a.id === "qoder");
+      assert.ok(qoder, "qoder agent should exist");
+      assert.strictEqual(qoder?.command, "qoder");
+      assert.deepStrictEqual(qoder?.args, ["--acp"]);
+
+      const qoderCn = AGENTS.find((a) => a.id === "qoder-cn");
+      assert.ok(qoderCn, "qoder-cn agent should exist");
+      assert.strictEqual(qoderCn?.command, "qodercn");
+      assert.deepStrictEqual(qoderCn?.args, ["--acp"]);
+    });
   });
 
   suite("getAgent", () => {

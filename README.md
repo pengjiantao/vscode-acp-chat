@@ -75,6 +75,8 @@ The extension automatically detects installed agents by checking your system's `
 | Qwen Code      | `qwen --acp`                                | Checks `$PATH` |
 | Kiro CLI       | `kiro-cli acp`                              | Checks `$PATH` |
 | Cursor Cli     | `agent acp`                                 | Checks `$PATH` |
+| Qoder          | `qoder --acp`                               | Checks `$PATH` |
+| Qoder CN       | `qodercn --acp`                             | Checks `$PATH` |
 
 ### Settings
 
