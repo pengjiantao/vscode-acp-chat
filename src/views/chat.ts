@@ -2131,7 +2131,12 @@ export class ChatViewProvider
     const autoApprovedKinds = vscode.workspace
       .getConfiguration("vscode-acp-chat")
       .get<string[]>("autoApprovePermissionKinds", []);
-    const toolKind = params.toolCall.kind;
+    // `kind` is optional on the permission request, and some agents only send
+    // it on the session/update broadcast — fall back to the last known
+    // metadata recorded for this tool call.
+    const toolKind =
+      params.toolCall.kind ||
+      this.toolCalls.get(params.toolCall.toolCallId)?.kind;
     if (toolKind && autoApprovedKinds.includes(toolKind)) {
       const options = params.options || [];
       const allowOption =
@@ -2164,7 +2169,7 @@ export class ChatViewProvider
         requestId,
         toolCallId: params.toolCall.toolCallId,
         toolCall: {
-          kind: params.toolCall.kind || "Unknown",
+          kind: toolKind || "Unknown",
           title: params.toolCall.title || "Tool Call",
         },
         options: (params.options || []).map((opt) => ({
