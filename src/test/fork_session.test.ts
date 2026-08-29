@@ -636,6 +636,7 @@ suite("Webview sessionCopy", () => {
         currentModelId: "m1",
       },
       commands: [{ name: "review", description: "Review code" }],
+      starredModels: ["m1"],
     } as any);
     await controller.handleMessage({
       type: "plan",
@@ -682,6 +683,7 @@ suite("Webview sessionCopy", () => {
     assert.strictEqual(dst.commands.length, 1);
     assert.strictEqual(dst.plan?.entries.length, 1);
     assert.strictEqual(dst.diffChanges.length, 1);
+    assert.deepStrictEqual(dst.starredModels, ["m1"]);
 
     // Deep copies — mutating the target must not leak into the source
     dst.commands.push({ name: "extra" });
@@ -693,9 +695,11 @@ suite("Webview sessionCopy", () => {
       status: "added",
     });
     dst.plan!.entries[0].content = "mutated";
+    dst.starredModels.push("extra");
     assert.strictEqual(src.commands.length, 1);
     assert.strictEqual(src.diffChanges.length, 1);
     assert.strictEqual(src.plan!.entries[0].content, "step");
+    assert.deepStrictEqual(src.starredModels, ["m1"]);
 
     // inputState is deliberately NOT copied
     assert.strictEqual(dst.inputState, undefined);

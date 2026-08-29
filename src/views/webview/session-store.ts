@@ -1,13 +1,10 @@
 import {
   type AvailableCommand,
-  type ContextUsageMessage,
   type ContextUsageUpdate,
   type DiffChange,
   type ExtensionMessage,
   type GenericConfigOption,
   type PlanEntry,
-  type PlanMessage,
-  type SessionMetadataMessage,
   type SessionModeState,
   type SessionModelState,
   type SessionTab,
@@ -30,14 +27,12 @@ export interface SessionData {
   models: SessionModelState | null;
   genericConfigOptions: GenericConfigOption[];
   commands: AvailableCommand[];
+  starredModels: string[];
   contextUsage: ContextUsageUpdate | null;
-  plan: { entries: PlanEntry[] } | null;
+  plan: { entries: PlanEntry[]; planId?: string | null } | null;
   diffChanges: DiffChange[];
   messageListState?: MessageListSessionState;
   inputState?: { html: string };
-  metadataMsg?: SessionMetadataMessage;
-  contextUsageMsg?: ContextUsageMessage;
-  planMsg?: PlanMessage;
 }
 
 export type SessionChangeCallback = (
@@ -110,6 +105,7 @@ export class SessionStore {
         models: null,
         genericConfigOptions: [],
         commands: [],
+        starredModels: [],
         contextUsage: null,
         plan: null,
         diffChanges: [],
@@ -219,18 +215,12 @@ export class SessionStore {
         target.models = src.models ? structuredClone(src.models) : null;
         target.genericConfigOptions = structuredClone(src.genericConfigOptions);
         target.commands = structuredClone(src.commands);
+        target.starredModels = structuredClone(src.starredModels);
         target.contextUsage = src.contextUsage
           ? structuredClone(src.contextUsage)
           : null;
         target.plan = src.plan ? structuredClone(src.plan) : null;
         target.diffChanges = structuredClone(src.diffChanges);
-        target.metadataMsg = src.metadataMsg
-          ? { ...src.metadataMsg }
-          : undefined;
-        target.contextUsageMsg = src.contextUsageMsg
-          ? { ...src.contextUsageMsg }
-          : undefined;
-        target.planMsg = src.planMsg ? { ...src.planMsg } : undefined;
       }
       // Deliberately NOT copied: inputState (per-session draft), isGenerating,
       // error, isLoading.
@@ -272,11 +262,9 @@ export class SessionStore {
       if (s) {
         s.isGenerating = false;
         s.plan = null;
-        s.planMsg = undefined;
         s.diffChanges = [];
         s.contextUsage = null;
-        s.contextUsageMsg = undefined;
-        s.metadataMsg = undefined;
+        s.starredModels = [];
         const keys: string[] = [
           "isGenerating",
           "plan",
@@ -341,25 +329,25 @@ export class SessionStore {
         break;
 
       case "sessionMetadata":
-        session.metadataMsg = msg;
         session.modes = msg.modes ?? null;
         session.models = msg.models ?? null;
         session.genericConfigOptions = msg.genericConfigOptions ?? [];
         session.commands = msg.commands ?? [];
+        if (msg.starredModels) session.starredModels = msg.starredModels;
         changedKeys.push(
           "metadata",
           "modes",
           "models",
           "genericConfigOptions",
-          "commands"
+          "commands",
+          "starredModels"
         );
         break;
 
       case "contextUsage":
-        session.contextUsageMsg = msg;
         session.contextUsage = {
-          used: msg.used ?? 0,
-          size: msg.size ?? 0,
+          used: msg.used,
+          size: msg.size,
           cost: msg.cost,
         };
         changedKeys.push("contextUsage");
@@ -368,14 +356,12 @@ export class SessionStore {
       case "plan":
         if (msg.plan) {
           session.plan = msg.plan;
-          session.planMsg = msg;
           changedKeys.push("plan");
         }
         break;
 
       case "planComplete":
         session.plan = null;
-        session.planMsg = undefined;
         changedKeys.push("plan");
         break;
 

@@ -583,10 +583,22 @@ export type ExtensionMessage =
   | ElicitationClearedMessage
   | PromptHistoryMessage;
 
+/**
+ * Normalized context usage as stored per session. `null` used/size means
+ * "unknown" (the ring is hidden), distinct from a measured 0.
+ */
 export interface ContextUsageUpdate {
-  used: number;
-  size: number;
-  cost?: { amount: number; currency: string } | null;
+  used: number | null;
+  size: number | null;
+  cost: { amount: number; currency: string } | null;
+}
+
+/** The subset of a sessionMetadata message the session toolbar renders. */
+export interface SessionMetadataState {
+  modes: SessionModeState | null;
+  models: SessionModelState | null;
+  genericConfigOptions?: GenericConfigOption[];
+  starredModels?: string[];
 }
 
 // ---------------------------------------------------------------------------

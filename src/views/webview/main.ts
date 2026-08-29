@@ -181,37 +181,18 @@ export class WebviewController implements MessageHandler {
       // Restore input text & draft
       this.inputPanel.restoreInputState(next.inputState);
 
-      // Restore toolbar metadata
-      if (next.metadataMsg) {
-        this.sessionToolbar.updateMetadata(next.metadataMsg);
-      } else {
-        // Deliberate: fresh metadata clears the previous session's stale
-        // starredModels; updateMetadata only replaces them on non-empty arrays.
-        this.sessionToolbar.updateMetadata({
-          type: "sessionMetadata",
-          agentId: next.agentId,
-          sessionId,
-          modes: null,
-          models: null,
-          genericConfigOptions: [],
-          commands: null,
-          starredModels: [],
-        });
-      }
-
-      // Restore context usage
-      if (next.contextUsageMsg) {
-        this.sessionToolbar.updateContextUsage(next.contextUsageMsg);
-      } else {
-        this.sessionToolbar.updateContextUsage({
-          type: "contextUsage",
-          agentId: next.agentId,
-          sessionId,
-          used: null,
-          size: null,
-          cost: null,
-        });
-      }
+      // Restore toolbar metadata & context usage from the store. For fresh
+      // sessions these are empty, which clears the previous session's stale
+      // starred models and hides the dropdowns/usage ring.
+      this.sessionToolbar.updateMetadata({
+        modes: next.modes,
+        models: next.models,
+        genericConfigOptions: next.genericConfigOptions,
+        starredModels: next.starredModels,
+      });
+      this.sessionToolbar.updateContextUsage(
+        next.contextUsage ?? { used: null, size: null, cost: null }
+      );
 
       // Restore slash commands cached from this session's last metadata
       // update; the host's sessionMetadata reply refreshes it if stale.
@@ -495,9 +476,6 @@ export class WebviewController implements MessageHandler {
           this.auxiliaryPanels.hidePlan();
           this.auxiliaryPanels.clearDiff();
           this.sessionToolbar.updateContextUsage({
-            type: "contextUsage",
-            agentId: this.activeAgentId,
-            sessionId: msg.sessionId,
             used: null,
             size: null,
             cost: null,

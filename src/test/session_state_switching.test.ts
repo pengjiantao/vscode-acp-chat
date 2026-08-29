@@ -477,6 +477,59 @@ suite("Session State Switching Test Suite", () => {
     assert.strictEqual(ring.hidden, false);
   });
 
+  test("background null context usage stays hidden after switching to that session", async () => {
+    await controller.handleMessage({
+      type: "sessionCreated",
+      session: {
+        sessionId: "session-u1",
+        agentId: "claude",
+        agentName: "Claude",
+        title: "Usage A",
+      },
+    });
+
+    await controller.handleMessage({
+      type: "contextUsage",
+      sessionId: "session-u1",
+      agentId: "claude",
+      used: 5000,
+      size: 100000,
+      cost: { amount: 0.05, currency: "USD" },
+    });
+
+    await controller.handleMessage({
+      type: "sessionCreated",
+      session: {
+        sessionId: "session-u2",
+        agentId: "claude",
+        agentName: "Claude",
+        title: "Usage B",
+      },
+    });
+    controller.switchActiveSession("session-u1");
+
+    const ring = document.getElementById("context-usage-ring") as HTMLElement;
+    assert.strictEqual(ring.hidden, false);
+
+    // Session-u2 reports "unknown" usage (null) while it is in the
+    // background; switching to it must keep the ring hidden, not show 0%.
+    await controller.handleMessage({
+      type: "contextUsage",
+      sessionId: "session-u2",
+      agentId: "claude",
+      used: null,
+      size: null,
+      cost: null,
+    });
+
+    controller.switchActiveSession("session-u2");
+    assert.strictEqual(ring.hidden, true);
+
+    // And back to the session with real usage
+    controller.switchActiveSession("session-u1");
+    assert.strictEqual(ring.hidden, false);
+  });
+
   test("background plan and diff updates arriving while another session is active are preserved in store and restored on switch", async () => {
     // 1. Create Session A and Session B
     await controller.handleMessage({

@@ -1,11 +1,13 @@
-import { updateContextUsageRing } from "../widget/context-usage";
+import {
+  type ContextUsageData,
+  updateContextUsageRing,
+} from "../widget/context-usage";
 import { Dropdown } from "../widget/dropdown";
 import type {
-  ContextUsageMessage,
   DropdownOption,
   ExtensionMessage,
   GenericConfigOption,
-  SessionMetadataMessage,
+  SessionMetadataState,
   SessionModelState,
   SessionToolbarElements,
 } from "../types";
@@ -102,48 +104,56 @@ export class SessionToolbarComponent implements MessageHandler {
   // Public API
   // -------------------------------------------------------------------
 
-  updateMetadata(msg: SessionMetadataMessage): void {
+  updateMetadata(metadata: SessionMetadataState): void {
     const hasModes =
-      msg.modes &&
-      msg.modes.availableModes &&
-      msg.modes.availableModes.length > 0;
+      metadata.modes &&
+      metadata.modes.availableModes &&
+      metadata.modes.availableModes.length > 0;
     const hasModels =
-      msg.models &&
-      msg.models.availableModels &&
-      msg.models.availableModels.length > 0;
+      metadata.models &&
+      metadata.models.availableModels &&
+      metadata.models.availableModels.length > 0;
 
-    if (Array.isArray(msg.starredModels)) {
-      this.starredModels = new Set(msg.starredModels);
+    if (Array.isArray(metadata.starredModels)) {
+      this.starredModels = new Set(metadata.starredModels);
     }
 
-    if (hasModes && msg.modes) {
+    if (hasModes && metadata.modes) {
       this.elements.modeDropdown.style.display = "flex";
       this.modeDropdown?.setCustomTitle(
-        buildCustomTitle(msg.modes.name, msg.modes.description, "Mode")
+        buildCustomTitle(
+          metadata.modes.name,
+          metadata.modes.description,
+          "Mode"
+        )
       );
       this.modeDropdown?.setOptions(
-        msg.modes.availableModes.map((mode) => ({
+        metadata.modes.availableModes.map((mode) => ({
           id: mode.id,
           name: mode.name || mode.id,
           description: mode.description ?? null,
         })),
-        msg.modes.currentModeId
+        metadata.modes.currentModeId
       );
     } else {
       this.elements.modeDropdown.style.display = "none";
     }
 
-    if (hasModels && msg.models) {
+    if (hasModels && metadata.models) {
       this.elements.modelDropdown.style.display = "flex";
       this.modelDropdown?.setCustomTitle(
-        buildCustomTitle(msg.models.name, msg.models.description, "Model")
+        buildCustomTitle(
+          metadata.models.name,
+          metadata.models.description,
+          "Model"
+        )
       );
-      this.updateModelDropdown(msg.models);
+      this.updateModelDropdown(metadata.models);
     } else {
       this.elements.modelDropdown.style.display = "none";
     }
 
-    this.renderGenericConfigOptions(msg.genericConfigOptions ?? []);
+    this.renderGenericConfigOptions(metadata.genericConfigOptions ?? []);
   }
 
   setModeValue(modeId: string): void {
@@ -154,12 +164,8 @@ export class SessionToolbarComponent implements MessageHandler {
     this.modelDropdown?.setValue(modelId);
   }
 
-  updateContextUsage(msg: ContextUsageMessage): void {
-    updateContextUsageRing(this.elements.contextUsageRing, {
-      used: msg.used,
-      size: msg.size,
-      cost: msg.cost,
-    });
+  updateContextUsage(usage: ContextUsageData): void {
+    updateContextUsageRing(this.elements.contextUsageRing, usage);
   }
 
   // -------------------------------------------------------------------
