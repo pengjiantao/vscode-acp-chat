@@ -4252,6 +4252,7 @@ suite("Webview", () => {
       });
 
       test("plan message updates display", () => {
+        establishSession(controller);
         controller.handleMessage({
           type: "plan",
           sessionId: "session-1",
@@ -4282,6 +4283,7 @@ suite("Webview", () => {
       });
 
       test("plan message with planId displays", () => {
+        establishSession(controller);
         controller.handleMessage({
           type: "plan",
           sessionId: "session-1",
@@ -4746,7 +4748,10 @@ suite("Webview", () => {
           null,
           "streamEnd must not auto-render action buttons"
         );
-        assert.strictEqual(controller.messageList.getIsGenerating(), false);
+        assert.strictEqual(
+          controller.sessionStore.get("session-1")?.isGenerating ?? false,
+          false
+        );
       });
 
       test("tool calls attach to the most recent stream", () => {
@@ -5818,6 +5823,7 @@ suite("Webview", () => {
   suite("diffSummary", () => {
     test("renders diff summary when changes are present", () => {
       const { controller, elements } = setupController();
+      establishSession(controller);
       const changes = [
         {
           path: "/test/file1.ts",
@@ -5843,6 +5849,7 @@ suite("Webview", () => {
 
     test("hides diff summary when no changes", () => {
       const { controller, elements } = setupController();
+      establishSession(controller);
       controller.handleMessage({
         type: "diffSummary",
         changes: [],
@@ -5853,6 +5860,7 @@ suite("Webview", () => {
 
     test("expands diff summary when toggle button is clicked", () => {
       const { controller, elements } = setupController();
+      establishSession(controller);
       const changes = [
         {
           path: "/test/file1.ts",

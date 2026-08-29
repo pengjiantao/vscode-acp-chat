@@ -1,23 +1,18 @@
 import { DiffSummary } from "../widget/diff-summary";
 import { PlanView } from "../widget/plan-view";
-import type {
-  AuxiliaryPanelElements,
-  DiffChange,
-  ExtensionMessage,
-  PlanEntry,
-} from "../types";
+import type { AuxiliaryPanelElements, DiffChange, PlanEntry } from "../types";
 import type { WebviewContext } from "../context";
-import type { MessageHandler } from "../message-router";
 import { getRequiredElement } from "../widget/dom";
 
 /**
  * Groups side-channel panels (plan, diff summary) that sit outside the
  * message stream but are still part of the chat session state.
  *
- * Implements {@link MessageHandler} to self-register for plan and
- * diffSummary messages.
+ * Renders from the SessionStore: plan and diff changes arrive as committed
+ * store changes for the active session, so background-session traffic never
+ * clobbers the visible panels.
  */
-export class AuxiliaryPanelsComponent implements MessageHandler {
+export class AuxiliaryPanelsComponent {
   readonly elements: AuxiliaryPanelElements;
   private planView?: PlanView;
   private diffSummary?: DiffSummary;
@@ -45,32 +40,44 @@ export class AuxiliaryPanelsComponent implements MessageHandler {
       ctx,
     });
 
-    // Register for plan and diff messages.
-    ctx.messageRouter.registerMany(
-      ["plan", "planComplete", "diffSummary"],
-      this
-    );
+    const isActiveSession = (sessionId: string): boolean =>
+      sessionId === ctx.sessionStore.getActiveSessionId();
+
+    ctx.sessionStore.watchActive(() => this.restoreFromSession());
+    ctx.sessionStore.watch("plan", (sessionId, plan) => {
+      if (!isActiveSession(sessionId)) return;
+      if (plan?.entries) {
+        this.showPlan(plan.entries);
+      } else {
+        this.hidePlan();
+      }
+    });
+    ctx.sessionStore.watch("diffChanges", (sessionId, changes) => {
+      if (!isActiveSession(sessionId)) return;
+      if (changes.length > 0) {
+        this.setDiffChanges(changes);
+      } else {
+        this.clearDiff();
+      }
+    });
   }
 
   // -------------------------------------------------------------------
-  // MessageHandler
+  // Store-driven rendering
   // -------------------------------------------------------------------
 
-  handleMessage(msg: ExtensionMessage): boolean | void {
-    switch (msg.type) {
-      case "plan":
-        if (msg.plan && msg.plan.entries) {
-          this.showPlan(msg.plan.entries);
-        }
-        return;
-      case "planComplete":
-        this.hidePlan();
-        return;
-      case "diffSummary":
-        if (msg.changes) {
-          this.diffSummary?.setChanges(msg.changes);
-        }
-        return;
+  /** Re-render both panels from the active session's store record. */
+  private restoreFromSession(): void {
+    const session = this.ctx.sessionStore.getActiveSession();
+    if (session?.plan?.entries) {
+      this.showPlan(session.plan.entries);
+    } else {
+      this.hidePlan();
+    }
+    if (session?.diffChanges && session.diffChanges.length > 0) {
+      this.setDiffChanges(session.diffChanges);
+    } else {
+      this.clearDiff();
     }
   }
 

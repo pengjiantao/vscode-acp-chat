@@ -14,12 +14,7 @@ import { StatePersistenceService } from "./state-persistence";
 import { EventBus } from "./event-bus";
 import { AsyncSerialQueue } from "../../utils/async-queue";
 import type { WebviewContext } from "./context";
-import type {
-  VsCodeApi,
-  ExtensionMessage,
-  WebviewEventMap,
-  SessionTab,
-} from "./types";
+import type { VsCodeApi, ExtensionMessage, WebviewEventMap } from "./types";
 
 declare function acquireVsCodeApi(): VsCodeApi;
 
@@ -43,13 +38,13 @@ export class WebviewController implements MessageHandler {
 
   private permissionDialog: PermissionDialog;
   private isConnected = false;
-  private activeSessionId: string | null = null;
-  private activeAgentId = "default";
 
   constructor(vscode: VsCodeApi, doc: Document, win: Window) {
     this.messageRouter = new MessageRouter();
     this.stateService = new StatePersistenceService(vscode);
-    this.sessionStore = new SessionStore();
+    // The store must be constructed before every component: it self-registers
+    // on the router so per-session data is committed before handlers render.
+    this.sessionStore = new SessionStore(this.messageRouter);
 
     const eventBus = new EventBus<WebviewEventMap>();
 
@@ -63,10 +58,14 @@ export class WebviewController implements MessageHandler {
           sessionId: string;
           agentId: string;
         }
-      | undefined =>
-      this.activeSessionId
-        ? { sessionId: this.activeSessionId, agentId: this.activeAgentId }
-        : undefined;
+      | undefined => {
+      const sessionId = this.sessionStore.getActiveSessionId();
+      if (!sessionId) return undefined;
+      return {
+        sessionId,
+        agentId: this.sessionStore.get(sessionId)?.agentId || "default",
+      };
+    };
 
     this.ctx = {
       vscode,
@@ -108,17 +107,17 @@ export class WebviewController implements MessageHandler {
     );
 
     // Wire cross-component dependencies
-    this.messageList.onGeneratingChange = (isGenerating) => {
-      this.inputPanel.setGenerating(isGenerating);
-      if (this.activeSessionId) {
-        const session = this.sessionStore.get(this.activeSessionId);
-        if (session) session.isGenerating = isGenerating;
-        this.tabBar.updateSession(this.activeSessionId, { isGenerating });
-      }
-      if (!isGenerating) {
-        this.inputPanel.focus();
-      }
-    };
+    // Pull this agent's recorded prompt history on every active-session
+    // switch so ArrowUp recall has data; responses are keyed by agentId
+    // inside the input panel.
+    this.sessionStore.watchActive((sessionId) => {
+      const next = sessionId ? this.sessionStore.get(sessionId) : undefined;
+      if (!next) return;
+      this.ctx.vscode.postMessage({
+        type: "getPromptHistory",
+        agentId: next.agentId,
+      });
+    });
 
     this.messageList.onCopyToInput = (text) => {
       this.inputPanel.setTextAndFocus(text);
@@ -147,86 +146,18 @@ export class WebviewController implements MessageHandler {
   // -------------------------------------------------------------------
 
   switchActiveSession(sessionId: string): void {
-    if (sessionId === this.activeSessionId) return;
+    const prev = this.sessionStore.getActiveSessionId();
+    if (sessionId === prev) return;
 
-    // 1. Save current session input state
-    if (this.activeSessionId) {
-      const current = this.sessionStore.get(this.activeSessionId);
-      if (current) {
-        current.inputState = this.inputPanel.saveInputState();
-      }
+    // 1. Save the outgoing session's input state
+    if (prev) {
+      this.sessionStore.saveInputState(prev, this.inputPanel.saveInputState());
     }
 
-    // 2. Activate new session
-    this.activeSessionId = sessionId;
+    // 2. Activate the new session. Every subscriber (message list, input
+    //    panel, toolbar, auxiliary panels, tab bar) restores its own view
+    //    from the store via watchActive.
     this.sessionStore.setActiveSessionId(sessionId);
-    const next = this.sessionStore.get(sessionId);
-
-    // Switch message list container to the new session
-    this.messageList.setActiveSession(sessionId);
-
-    if (next) {
-      this.activeAgentId = next.agentId;
-
-      // Pull this agent's recorded prompt history so ArrowUp recall has
-      // data; responses are keyed by agentId inside the input panel.
-      this.ctx.vscode.postMessage({
-        type: "getPromptHistory",
-        agentId: next.agentId,
-      });
-
-      this.tabBar.setActiveSession(sessionId);
-      this.inputPanel.setPlaceholder(next.agentName || next.agentId);
-
-      // Restore input text & draft
-      this.inputPanel.restoreInputState(next.inputState);
-
-      // Restore toolbar metadata & context usage from the store. For fresh
-      // sessions these are empty, which clears the previous session's stale
-      // starred models and hides the dropdowns/usage ring.
-      this.sessionToolbar.updateMetadata({
-        modes: next.modes,
-        models: next.models,
-        genericConfigOptions: next.genericConfigOptions,
-        starredModels: next.starredModels,
-      });
-      this.sessionToolbar.updateContextUsage(
-        next.contextUsage ?? { used: null, size: null, cost: null }
-      );
-
-      // Restore slash commands cached from this session's last metadata
-      // update; the host's sessionMetadata reply refreshes it if stale.
-      const commands = next.commands ?? [];
-      this.messageList.setAvailableCommands(commands);
-      this.inputPanel.setAvailableCommands(commands);
-
-      // Restore plan & diff summary
-      if (next.plan && next.plan.entries) {
-        this.auxiliaryPanels.showPlan(next.plan.entries);
-      } else {
-        this.auxiliaryPanels.hidePlan();
-      }
-
-      if (next.diffChanges && next.diffChanges.length > 0) {
-        this.auxiliaryPanels.setDiffChanges(next.diffChanges);
-      } else {
-        this.auxiliaryPanels.clearDiff();
-      }
-
-      const isGen = this.messageList.getIsGenerating(sessionId);
-      this.inputPanel.setGenerating(isGen);
-      this.inputPanel.setLoading(next.isLoading ?? false);
-    } else {
-      this.inputPanel.restoreInputState();
-      this.inputPanel.setGenerating(false);
-      this.inputPanel.setLoading(false);
-      this.messageList.setAvailableCommands([]);
-      this.inputPanel.setAvailableCommands([]);
-      this.auxiliaryPanels.hidePlan();
-      this.auxiliaryPanels.clearDiff();
-    }
-
-    this.inputPanel.adjustHeight();
   }
 
   // -------------------------------------------------------------------
@@ -239,78 +170,25 @@ export class WebviewController implements MessageHandler {
     // 1. Handle top-level messages in this controller
     const topResult = this.handleTopLevelMessage(msg);
 
-    // 2. Unconditionally update session data in SessionStore
-    const { targetSessionId, changedKeys } =
-      this.sessionStore.processMessage(msg);
+    // 2. SessionStore ingests per-session data via its own router
+    //    registration (it runs first) and notifies its watchers.
 
-    if (targetSessionId && changedKeys.includes("isGenerating")) {
-      const isGenerating =
-        this.sessionStore.get(targetSessionId)?.isGenerating ?? false;
-      this.tabBar.updateSession(targetSessionId, { isGenerating });
-      if (targetSessionId === this.activeSessionId) {
-        this.inputPanel.setGenerating(isGenerating);
-      }
-    }
-    if (targetSessionId && changedKeys.includes("isLoading")) {
-      const isLoading =
-        this.sessionStore.get(targetSessionId)?.isLoading ?? false;
-      this.tabBar.updateSession(targetSessionId, { isLoading });
-      if (targetSessionId === this.activeSessionId) {
-        this.inputPanel.setLoading(isLoading);
-      }
-    }
-    if (targetSessionId && changedKeys.includes("title")) {
-      const title = this.sessionStore.get(targetSessionId)?.title;
-      if (title) this.tabBar.updateSession(targetSessionId, { title });
-    }
-
-    // 3. Dispatch to component handlers
+    // 3. Dispatch to component handlers. Handlers that render
+    //    active-session-only state derive it from SessionStore subscriptions
+    //    (gated on the active session there), so every routed message can be
+    //    delivered to every registered handler unfiltered.
     const handlers = this.messageRouter.getHandlers(msg.type);
     if (handlers.length === 0) return topResult;
-
-    const isBackground = Boolean(
-      targetSessionId &&
-      this.activeSessionId &&
-      targetSessionId !== this.activeSessionId
-    );
 
     const results: (boolean | void | Promise<boolean | void>)[] = [topResult];
     for (const handler of handlers) {
       try {
-        // MessageListComponent and TabBarComponent MUST receive messages across all sessions
-        if (
-          isBackground &&
-          handler !== this.messageList &&
-          handler !== this.tabBar
-        ) {
-          continue;
-        }
         results.push(handler.handleMessage(msg));
       } catch (error) {
         console.error(
           `[WebviewController] Error in handler for "${msg.type}":`,
           error
         );
-      }
-    }
-
-    // If active session received plan or diff updates, ensure auxiliary panels reflect the store
-    if (!isBackground && targetSessionId === this.activeSessionId) {
-      if (changedKeys.includes("plan")) {
-        const active = this.sessionStore.getActiveSession();
-        if (active?.plan?.entries) {
-          this.auxiliaryPanels.showPlan(active.plan.entries);
-        } else {
-          this.auxiliaryPanels.hidePlan();
-        }
-      }
-      if (changedKeys.includes("diffChanges")) {
-        const active = this.sessionStore.getActiveSession();
-        if (active?.diffChanges && active.diffChanges.length > 0) {
-          this.auxiliaryPanels.setDiffChanges(active.diffChanges);
-        } else {
-          this.auxiliaryPanels.clearDiff();
-        }
       }
     }
 
@@ -338,46 +216,41 @@ export class WebviewController implements MessageHandler {
         return;
 
       case "sessionIdChanged":
-        if (msg.oldSessionId && msg.newSessionId) {
-          if (this.activeSessionId === msg.oldSessionId) {
-            this.activeSessionId = msg.newSessionId;
-            this.sessionStore.setActiveSessionId(msg.newSessionId);
-            if (msg.session?.agentName) {
-              this.inputPanel.setPlaceholder(msg.session.agentName);
-            }
-            this.inputPanel.setLoading(msg.session?.isLoading ?? false);
-          }
+        // The SessionStore migrates the record (and the active pointer) when
+        // this message is dispatched to it; the input panel and the rest of
+        // the UI follow via watchActive. Preserve the outgoing draft first
+        // so it stays attached to the old session.
+        if (
+          msg.oldSessionId &&
+          this.sessionStore.getActiveSessionId() === msg.oldSessionId
+        ) {
+          this.sessionStore.saveInputState(
+            msg.oldSessionId,
+            this.inputPanel.saveInputState()
+          );
         }
         return;
 
       case "sessionClosed":
         if (msg.sessionId) {
+          const wasActive =
+            this.sessionStore.getActiveSessionId() === msg.sessionId;
+          // Removal notifies the tab bar and message list through their
+          // store subscriptions; the controller only decides what becomes
+          // active next.
           this.sessionStore.remove(msg.sessionId);
           this.messageList.removeSession(msg.sessionId);
 
-          const remaining = this.sessionStore.getAll();
-          const tabs: SessionTab[] = remaining.map((s) => ({
-            sessionId: s.sessionId,
-            agentId: s.agentId,
-            agentName: s.agentName,
-            title: s.title,
-            isGenerating: s.isGenerating,
-            isLoading: s.isLoading,
-          }));
-
-          if (this.activeSessionId === msg.sessionId) {
+          if (wasActive) {
+            const remaining = this.sessionStore.getAll();
             if (remaining.length > 0) {
-              const next = remaining[remaining.length - 1];
-              this.tabBar.setSessions(tabs, next.sessionId);
-              this.switchActiveSession(next.sessionId);
+              this.switchActiveSession(
+                remaining[remaining.length - 1].sessionId
+              );
             } else {
-              this.activeSessionId = null;
               this.sessionStore.setActiveSessionId(null);
-              this.tabBar.setSessions([], null);
               this.resetChatState();
             }
-          } else {
-            this.tabBar.setSessions(tabs, this.activeSessionId);
           }
           // Derive send-button availability from ctx; refresh now that the
           // active tab may have changed.
@@ -387,8 +260,9 @@ export class WebviewController implements MessageHandler {
 
       case "error":
         // Creation/load failures report the failing session's id — route the
-        // transcript entry there instead of the visible tab, and only reset
-        // input state when the active session is the one that failed.
+        // transcript entry there instead of the visible tab. Resetting the
+        // store flags resets every subscriber (tab spinner, input panel)
+        // together.
         if (msg.text) {
           this.messageList.addMessageForSession(
             msg.sessionId,
@@ -396,7 +270,18 @@ export class WebviewController implements MessageHandler {
             "error"
           );
         }
-        if (!msg.sessionId || msg.sessionId === this.activeSessionId) {
+        const errorTarget =
+          msg.sessionId || this.sessionStore.getActiveSessionId();
+        if (errorTarget) {
+          this.sessionStore.update(errorTarget, {
+            isGenerating: false,
+            isLoading: false,
+          });
+        }
+        if (
+          !msg.sessionId ||
+          msg.sessionId === this.sessionStore.getActiveSessionId()
+        ) {
           this.inputPanel.setGenerating(false);
           this.inputPanel.setLoading(false);
           this.inputPanel.focus();
@@ -413,14 +298,32 @@ export class WebviewController implements MessageHandler {
             "error"
           );
         }
-        if (!msg.sessionId || msg.sessionId === this.activeSessionId) {
+        const agentErrorTarget =
+          msg.sessionId || this.sessionStore.getActiveSessionId();
+        if (agentErrorTarget) {
+          this.sessionStore.update(agentErrorTarget, { isLoading: false });
+        }
+        if (
+          !msg.sessionId ||
+          msg.sessionId === this.sessionStore.getActiveSessionId()
+        ) {
           this.inputPanel.setLoading(false);
         }
         return;
 
-      case "chatCleared":
+      case "chatCleared": {
+        // Transcript clearing happens in resetChatState; also drop the
+        // session's committed plan/diff so the panels stay consistent with
+        // the store when the session is revisited.
+        const clearedId =
+          (msg.sessionId as string | undefined) ||
+          this.sessionStore.getActiveSessionId();
+        if (clearedId) {
+          this.sessionStore.update(clearedId, { plan: null, diffChanges: [] });
+        }
         this.resetChatState();
         return;
+      }
 
       case "permissionRequest":
         if (msg.requestId && msg.toolCall && msg.options) {
@@ -437,49 +340,9 @@ export class WebviewController implements MessageHandler {
         this.permissionDialog.dismiss();
         return;
 
-      case "sessionMetadata": {
-        // The toolbar and command list are shared across tabs — only the
-        // active session may drive them. Background payloads are kept by
-        // the SessionStore and restored by switchActiveSession.
-        if (this.activeSessionId && msg.sessionId !== this.activeSessionId) {
-          return;
-        }
-        this.sessionToolbar.updateMetadata(msg);
-        if (msg.commands && Array.isArray(msg.commands)) {
-          this.messageList.setAvailableCommands(msg.commands);
-          this.inputPanel.setAvailableCommands(msg.commands);
-        }
-        return;
-      }
-
-      case "availableCommands":
-        if (this.activeSessionId && msg.sessionId !== this.activeSessionId) {
-          return;
-        }
-        if (msg.commands && Array.isArray(msg.commands)) {
-          this.messageList.setAvailableCommands(msg.commands);
-          this.inputPanel.setAvailableCommands(msg.commands);
-        }
-        return;
-
       case "promptHistory":
         if (msg.agentId && Array.isArray(msg.entries)) {
           this.inputPanel.setHistory(msg.agentId, msg.entries);
-        }
-        return;
-
-      case "sessionClear":
-        // Host has cleared the fork session transcript; auxiliary panels will be
-        // synced via SessionStore changedKeys, but ensure active view is reset
-        // even if the clear arrived for a background session that later becomes active.
-        if (msg.sessionId === this.activeSessionId) {
-          this.auxiliaryPanels.hidePlan();
-          this.auxiliaryPanels.clearDiff();
-          this.sessionToolbar.updateContextUsage({
-            used: null,
-            size: null,
-            cost: null,
-          });
         }
         return;
     }

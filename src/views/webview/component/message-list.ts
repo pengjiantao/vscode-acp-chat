@@ -55,7 +55,6 @@ export interface MessageListSessionState {
   nodes: Node[];
   streams: Map<string, MessageStream>;
   currentStreamId: string | null;
-  isGenerating: boolean;
   elicitationBlocks: Map<string, ElicitationBlock>;
   availableCommands: AvailableCommand[];
 }
@@ -66,7 +65,6 @@ export interface SessionMessageState {
   streams: Map<string, MessageStream>;
   currentStreamId: string | null;
   elicitationBlocks: Map<string, ElicitationBlock>;
-  isGenerating: boolean;
   isLoading?: boolean;
   loadingPlaceholderEl?: HTMLElement | null;
   availableCommands: AvailableCommand[];
@@ -92,9 +90,6 @@ export class MessageListComponent implements MessageHandler {
   private scrollFade: ScrollFadeController;
 
   private availableCommands: AvailableCommand[] = [];
-
-  /** Callback invoked when generation state changes for active session. */
-  onGeneratingChange?: (isGenerating: boolean) => void;
 
   /** Callback for "copy to input" action button. */
   onCopyToInput?: (text: string) => void;
@@ -153,6 +148,34 @@ export class MessageListComponent implements MessageHandler {
     ctx.eventBus.on("messageSent", () => {
       this.scrollToBottom(true);
     });
+
+    // Follow active-session switches driven through the SessionStore, and
+    // restore the session's cached commands for command-chip rendering.
+    ctx.sessionStore.watchActive((sessionId) => {
+      if (!sessionId) return;
+      this.setActiveSession(sessionId);
+      this.setAvailableCommands(
+        ctx.sessionStore.get(sessionId)?.commands ?? []
+      );
+    });
+    // Live command updates for the active session (background sessions'
+    // commands stay in the store and load on switch).
+    ctx.sessionStore.watch("commands", (sessionId, commands) => {
+      if (sessionId !== ctx.sessionStore.getActiveSessionId()) return;
+      this.setAvailableCommands(commands);
+    });
+    // Generation state is store-owned: the typing indicator follows the
+    // active session's committed isGenerating changes.
+    ctx.sessionStore.watch("isGenerating", (sessionId, isGenerating) => {
+      if (sessionId !== (this.activeSessionId || "default")) return;
+      const state = this.getOrCreateSessionState(sessionId);
+      if (isGenerating) {
+        this.showTypingIndicator(state);
+        this.scrollToBottom(true);
+      } else {
+        this.hideTypingIndicator();
+      }
+    });
   }
 
   // -------------------------------------------------------------------
@@ -179,7 +202,6 @@ export class MessageListComponent implements MessageHandler {
         streams: new Map(),
         currentStreamId: null,
         elicitationBlocks: new Map(),
-        isGenerating: false,
         availableCommands: [...this.availableCommands],
       };
       this.sessionStates.set(targetId, state);
@@ -196,7 +218,8 @@ export class MessageListComponent implements MessageHandler {
         state.sessionId === sessionId ? "flex" : "none";
     }
 
-    if (activeState.isGenerating) {
+    // Generation state lives in the SessionStore.
+    if (this.ctx.sessionStore.get(sessionId)?.isGenerating) {
       this.showTypingIndicator(activeState);
     } else {
       this.hideTypingIndicator();
@@ -313,7 +336,6 @@ export class MessageListComponent implements MessageHandler {
     }
     this.resetStreams(state);
     state.elicitationBlocks.clear();
-    state.isGenerating = false;
     if (sessionId === (this.activeSessionId || "default")) {
       this.hideTypingIndicator();
       this.updateViewState();
@@ -512,7 +534,6 @@ export class MessageListComponent implements MessageHandler {
     if (session.isLoading) {
       this.hideLoading(session.sessionId);
     }
-    this.setGenerating(session, true);
   }
 
   private handleStreamChunk(
@@ -537,7 +558,6 @@ export class MessageListComponent implements MessageHandler {
 
   private handleStreamEnd(session: SessionMessageState): void {
     this.finalizeAllStreams(session);
-    this.setGenerating(session, false);
     session.currentStreamId = null;
     if (session.sessionId === (this.activeSessionId || "default")) {
       this.scrollToBottom();
@@ -916,28 +936,6 @@ export class MessageListComponent implements MessageHandler {
     session.currentStreamId = null;
   }
 
-  /** Return the generation state for a session. */
-  getIsGenerating(sessionId?: string): boolean {
-    const session = this.getOrCreateSessionState(sessionId);
-    return session.isGenerating;
-  }
-
-  private setGenerating(
-    session: SessionMessageState,
-    isGenerating: boolean
-  ): void {
-    session.isGenerating = isGenerating;
-    if (session.sessionId === (this.activeSessionId || "default")) {
-      if (isGenerating) {
-        this.showTypingIndicator(session);
-        this.scrollToBottom(true);
-      } else {
-        this.hideTypingIndicator();
-      }
-      this.onGeneratingChange?.(isGenerating);
-    }
-  }
-
   /**
    * Appends a message to the specified session's container.
    */
@@ -1034,7 +1032,6 @@ export class MessageListComponent implements MessageHandler {
       for (const state of this.sessionStates.values()) {
         this.resetStreams(state);
         state.elicitationBlocks.clear();
-        state.isGenerating = false;
         state.isLoading = false;
         if (state.loadingPlaceholderEl) {
           state.loadingPlaceholderEl.remove();
@@ -1051,7 +1048,6 @@ export class MessageListComponent implements MessageHandler {
       state.containerEl.innerHTML = "";
       this.resetStreams(state);
       state.elicitationBlocks.clear();
-      state.isGenerating = false;
       state.isLoading = false;
       if (state.loadingPlaceholderEl) {
         state.loadingPlaceholderEl.remove();
@@ -1411,7 +1407,6 @@ export class MessageListComponent implements MessageHandler {
       nodes: Array.from(session.containerEl.childNodes),
       streams: new Map(session.streams),
       currentStreamId: session.currentStreamId,
-      isGenerating: session.isGenerating,
       elicitationBlocks: new Map(session.elicitationBlocks),
       availableCommands: [...session.availableCommands],
     };
@@ -1433,21 +1428,14 @@ export class MessageListComponent implements MessageHandler {
       session.currentStreamId = state.currentStreamId;
       session.elicitationBlocks = new Map(state.elicitationBlocks);
       session.availableCommands = [...state.availableCommands];
-      session.isGenerating = state.isGenerating;
-      if (session.sessionId === (this.activeSessionId || "default")) {
-        if (state.isGenerating) {
-          this.showTypingIndicator(session);
-        } else {
-          this.hideTypingIndicator();
-        }
-      }
-    } else {
-      session.isGenerating = false;
-      if (session.sessionId === (this.activeSessionId || "default")) {
-        this.hideTypingIndicator();
-      }
     }
     if (session.sessionId === (this.activeSessionId || "default")) {
+      // Generation state is store-owned; reflect it for the active session.
+      if (this.ctx.sessionStore.get(session.sessionId)?.isGenerating) {
+        this.showTypingIndicator(session);
+      } else {
+        this.hideTypingIndicator();
+      }
       this.updateViewState();
       this.scrollToBottom();
     }

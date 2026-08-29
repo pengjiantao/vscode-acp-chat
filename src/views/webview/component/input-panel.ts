@@ -89,6 +89,44 @@ export class InputPanelComponent implements MessageHandler {
     // Register for addMention messages.
     ctx.messageRouter.register("addMention", this);
 
+    // Session-scoped UI state is derived from the SessionStore: restore the
+    // incoming session's state on active-session switch, and follow the
+    // active session's flags and commands live.
+    const isActiveSession = (sessionId: string): boolean =>
+      sessionId === ctx.sessionStore.getActiveSessionId();
+
+    ctx.sessionStore.watchActive((sessionId) => {
+      const next = sessionId ? ctx.sessionStore.get(sessionId) : undefined;
+      if (next) {
+        this.setPlaceholder(next.agentName || next.agentId);
+        this.restoreInputState(next.inputState);
+        this.setGenerating(next.isGenerating);
+        this.setLoading(next.isLoading ?? false);
+        this.setAvailableCommands(next.commands ?? []);
+      } else {
+        this.restoreInputState();
+        this.setGenerating(false);
+        this.setLoading(false);
+        this.setAvailableCommands([]);
+      }
+      this.adjustHeight();
+    });
+
+    ctx.sessionStore.watch("isGenerating", (sessionId, isGenerating) => {
+      if (!isActiveSession(sessionId)) return;
+      const was = this.isGenerating;
+      this.setGenerating(isGenerating);
+      if (was && !isGenerating) this.focus();
+    });
+    ctx.sessionStore.watch("isLoading", (sessionId, isLoading) => {
+      if (!isActiveSession(sessionId)) return;
+      this.setLoading(isLoading ?? false);
+    });
+    ctx.sessionStore.watch("commands", (sessionId, commands) => {
+      if (!isActiveSession(sessionId)) return;
+      this.setAvailableCommands(commands);
+    });
+
     this.setupEventListeners();
     this.restoreState();
   }

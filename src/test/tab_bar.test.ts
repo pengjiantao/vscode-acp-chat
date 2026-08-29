@@ -31,14 +31,17 @@ suite("TabBarComponent Test Suite", () => {
       setState: (s) => s,
     };
 
+    // Production wiring: the store self-registers on the router so data
+    // messages commit before component handlers run.
+    const messageRouter = new MessageRouter();
     ctx = {
       vscode,
       doc,
       win,
       stateService: new StatePersistenceService(vscode),
-      messageRouter: new MessageRouter(),
+      messageRouter,
       eventBus: new EventBus<WebviewEventMap>(),
-      sessionStore: new SessionStore(),
+      sessionStore: new SessionStore(messageRouter),
     };
   });
 
@@ -369,14 +372,9 @@ suite("TabBarComponent Test Suite", () => {
       1
     );
 
-    const closedMsg: ExtensionMessage = {
-      type: "sessionClosed",
-      sessionId: "s1",
-      agentId: "gemini",
-    };
-    ctx.messageRouter
-      .getHandlers("sessionClosed")
-      .forEach((h) => h.handleMessage(closedMsg));
+    // Closing is orchestrated by the controller via the store; the tab bar
+    // reacts through its watchSessionRemoved subscription.
+    ctx.sessionStore.remove("s1");
 
     assert.strictEqual(
       tabBar.containerEl.querySelectorAll(".tab-item").length,

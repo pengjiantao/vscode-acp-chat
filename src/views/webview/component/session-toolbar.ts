@@ -5,14 +5,12 @@ import {
 import { Dropdown } from "../widget/dropdown";
 import type {
   DropdownOption,
-  ExtensionMessage,
   GenericConfigOption,
   SessionMetadataState,
   SessionModelState,
   SessionToolbarElements,
 } from "../types";
 import type { WebviewContext } from "../context";
-import type { MessageHandler } from "../message-router";
 import { getRequiredElement } from "../widget/dom";
 
 function cssEscapeAttr(value: string): string {
@@ -44,15 +42,14 @@ function buildCustomTitle(
  * Owns the session option strip: mode/model pickers, generic ACP config
  * options, and context usage.
  *
- * Implements {@link MessageHandler} to self-register for session metadata
- * and config update messages.
+ * Renders from the SessionStore: metadata and context usage arrive as
+ * committed store changes for the active session.
  */
-export class SessionToolbarComponent implements MessageHandler {
+export class SessionToolbarComponent {
   readonly elements: SessionToolbarElements;
   private modeDropdown?: Dropdown;
   private modelDropdown?: Dropdown;
   private configOptionDropdowns = new Map<string, Dropdown>();
-  private starredModels = new Set<string>();
 
   constructor(
     private ctx: WebviewContext,
@@ -75,29 +72,43 @@ export class SessionToolbarComponent implements MessageHandler {
 
     this.initDropdowns();
 
-    // Register for session-related messages.
-    // Note: availableCommands is NOT registered here — the controller
-    // forwards it directly to messageList and inputPanel.
-    ctx.messageRouter.registerMany(
-      ["sessionMetadata", "modeUpdate", "contextUsage"],
-      this
-    );
+    const isActiveSession = (sessionId: string): boolean =>
+      sessionId === ctx.sessionStore.getActiveSessionId();
+
+    ctx.sessionStore.watchActive(() => this.restoreFromSession());
+    for (const field of [
+      "modes",
+      "models",
+      "genericConfigOptions",
+      "starredModels",
+    ] as const) {
+      ctx.sessionStore.watch(field, (sessionId) => {
+        if (isActiveSession(sessionId)) this.restoreFromSession();
+      });
+    }
+    ctx.sessionStore.watch("contextUsage", (sessionId, usage) => {
+      if (!isActiveSession(sessionId)) return;
+      this.updateContextUsage(usage ?? { used: null, size: null, cost: null });
+    });
   }
 
   // -------------------------------------------------------------------
-  // MessageHandler
+  // Store-driven rendering
   // -------------------------------------------------------------------
 
-  handleMessage(msg: ExtensionMessage): boolean | void {
-    switch (msg.type) {
-      case "sessionMetadata":
-        return this.updateMetadata(msg);
-      case "modeUpdate":
-        if (msg.modeId) this.modeDropdown?.setValue(msg.modeId);
-        return;
-      case "contextUsage":
-        return this.updateContextUsage(msg);
-    }
+  /** Re-render the option strip from the active session's store record. */
+  private restoreFromSession(): void {
+    const session = this.ctx.sessionStore.getActiveSession();
+    this.updateMetadata({
+      modes: session?.modes ?? null,
+      models: session?.models ?? null,
+      genericConfigOptions: session?.genericConfigOptions ?? [],
+      starredModels: session?.starredModels ?? [],
+    });
+    // Fresh sessions have no usage yet, which resets the ring.
+    this.updateContextUsage(
+      session?.contextUsage ?? { used: null, size: null, cost: null }
+    );
   }
 
   // -------------------------------------------------------------------
@@ -114,9 +125,7 @@ export class SessionToolbarComponent implements MessageHandler {
       metadata.models.availableModels &&
       metadata.models.availableModels.length > 0;
 
-    if (Array.isArray(metadata.starredModels)) {
-      this.starredModels = new Set(metadata.starredModels);
-    }
+    const starredModels = new Set(metadata.starredModels ?? []);
 
     if (hasModes && metadata.modes) {
       this.elements.modeDropdown.style.display = "flex";
@@ -148,7 +157,7 @@ export class SessionToolbarComponent implements MessageHandler {
           "Model"
         )
       );
-      this.updateModelDropdown(metadata.models);
+      this.updateModelDropdown(metadata.models, starredModels);
     } else {
       this.elements.modelDropdown.style.display = "none";
     }
@@ -210,12 +219,15 @@ export class SessionToolbarComponent implements MessageHandler {
     );
   }
 
-  private updateModelDropdown(modelsMsg: SessionModelState): void {
+  private updateModelDropdown(
+    modelsMsg: SessionModelState,
+    starredModels: Set<string>
+  ): void {
     const options: DropdownOption[] = [];
     const availableModels = modelsMsg.availableModels || [];
 
     const starred = availableModels.filter((model) =>
-      this.starredModels.has(model.modelId)
+      starredModels.has(model.modelId)
     );
 
     if (starred.length > 0) {
@@ -238,7 +250,7 @@ export class SessionToolbarComponent implements MessageHandler {
         id: model.modelId,
         name: model.name || model.modelId,
         description: model.description ?? null,
-        isStarred: this.starredModels.has(model.modelId),
+        isStarred: starredModels.has(model.modelId),
         canStar: true,
       });
     });

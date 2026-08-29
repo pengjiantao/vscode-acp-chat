@@ -117,7 +117,10 @@ suite("Session State Switching Test Suite", () => {
       },
     });
 
-    assert.strictEqual((controller as any).activeSessionId, "session-1");
+    assert.strictEqual(
+      (controller as any).sessionStore.getActiveSessionId(),
+      "session-1"
+    );
     const sendBtn = document.getElementById("send") as HTMLButtonElement;
     const stopBtn = document.getElementById("stop") as HTMLButtonElement;
 
@@ -145,21 +148,30 @@ suite("Session State Switching Test Suite", () => {
       },
     });
 
-    assert.strictEqual((controller as any).activeSessionId, "session-2");
+    assert.strictEqual(
+      (controller as any).sessionStore.getActiveSessionId(),
+      "session-2"
+    );
     // Session 2 should NOT be generating!
     assert.strictEqual(sendBtn.style.display, "flex");
     assert.strictEqual(stopBtn.style.display, "none");
 
     // 4. Switch back to Session 1
     controller.switchActiveSession("session-1");
-    assert.strictEqual((controller as any).activeSessionId, "session-1");
+    assert.strictEqual(
+      (controller as any).sessionStore.getActiveSessionId(),
+      "session-1"
+    );
     // Session 1 should still be generating
     assert.strictEqual(sendBtn.style.display, "none");
     assert.strictEqual(stopBtn.style.display, "flex");
 
     // 5. Switch back to Session 2
     controller.switchActiveSession("session-2");
-    assert.strictEqual((controller as any).activeSessionId, "session-2");
+    assert.strictEqual(
+      (controller as any).sessionStore.getActiveSessionId(),
+      "session-2"
+    );
     // Session 2 MUST NOT become generating
     assert.strictEqual(sendBtn.style.display, "flex");
     assert.strictEqual(stopBtn.style.display, "none");
@@ -263,7 +275,10 @@ suite("Session State Switching Test Suite", () => {
       },
     });
 
-    assert.strictEqual((controller as any).activeSessionId, "session-2");
+    assert.strictEqual(
+      (controller as any).sessionStore.getActiveSessionId(),
+      "session-2"
+    );
 
     // 5. Background chunks arrive for session-1 while session-2 is active
     await controller.handleMessage({
@@ -304,7 +319,10 @@ suite("Session State Switching Test Suite", () => {
 
     // 7. Switch back to session 1
     controller.switchActiveSession("session-1");
-    assert.strictEqual((controller as any).activeSessionId, "session-1");
+    assert.strictEqual(
+      (controller as any).sessionStore.getActiveSessionId(),
+      "session-1"
+    );
 
     // Verify all content from session-1 is rendered and intact
     const messagesEl = document.getElementById("messages") as HTMLElement;
@@ -552,7 +570,10 @@ suite("Session State Switching Test Suite", () => {
       },
     });
 
-    assert.strictEqual((controller as any).activeSessionId, "session-b");
+    assert.strictEqual(
+      (controller as any).sessionStore.getActiveSessionId(),
+      "session-b"
+    );
 
     // 2. Session A receives plan and diff updates in background while Session B is active
     await controller.handleMessage({
@@ -604,5 +625,47 @@ suite("Session State Switching Test Suite", () => {
     controller.switchActiveSession("session-b");
     assert.strictEqual(planContainer.children.length, 0);
     assert.strictEqual(diffContainer.children.length, 0);
+  });
+
+  test("background availableCommands are stored and restored when switching back to the session", async () => {
+    // 1. Create session 1 and session 2 (session 2 becomes active)
+    await controller.handleMessage({
+      type: "sessionCreated",
+      session: {
+        sessionId: "session-1",
+        agentId: "claude",
+        agentName: "Claude",
+        title: "Session 1",
+      },
+    });
+    await controller.handleMessage({
+      type: "sessionCreated",
+      session: {
+        sessionId: "session-2",
+        agentId: "claude",
+        agentName: "Claude",
+        title: "Session 2",
+      },
+    });
+
+    // 2. Commands arrive for background session 1 while session 2 is active
+    await controller.handleMessage({
+      type: "availableCommands",
+      sessionId: "session-1",
+      agentId: "claude",
+      commands: [{ name: "plan", description: "Plan mode" }],
+    });
+
+    // 3. Persisted on the background session's record (previously dropped)
+    assert.strictEqual(
+      controller.sessionStore.get("session-1")?.commands.length,
+      1
+    );
+
+    // 4. Switch to session 1 — its stored commands drive the autocomplete
+    controller.switchActiveSession("session-1");
+    const result = controller.inputPanel.autocomplete.getFilteredCommands("/");
+    assert.strictEqual(result.length, 1);
+    assert.strictEqual(result[0].name, "plan");
   });
 });

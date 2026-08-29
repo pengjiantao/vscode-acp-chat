@@ -1,6 +1,7 @@
 import type { WebviewContext } from "../context";
 import type { ExtensionMessage, SessionTab } from "../types";
 import type { MessageHandler } from "../message-router";
+import type { SessionData } from "../session-store";
 
 export interface TabBarOptions {
   onTabSelect?: (sessionId: string, agentId: string) => void;
@@ -10,6 +11,11 @@ const OVERFLOW_TOLERANCE_PX = 2;
 
 /**
  * VS Code style multi-tab bar component for managing concurrent ACP sessions.
+ *
+ * Renders from the SessionStore (single source of truth): session data
+ * changes arrive via store subscriptions, while only host-driven navigation
+ * intents (session list handoff, new session, host-requested activation) are
+ * consumed as router messages.
  *
  * Supports:
  *   - Visual active accent top border and hover states matching VS Code theme
@@ -60,19 +66,22 @@ export class TabBarComponent implements MessageHandler {
 
     this.containerEl.appendChild(this.actionsContainer);
 
+    // Navigation intents only — session data itself arrives through the
+    // store subscriptions below.
     this.ctx.messageRouter.registerMany(
-      [
-        "allSessions",
-        "sessionCreated",
-        "sessionUpdated",
-        "sessionClosed",
-        "activeSessionChanged",
-        "sessionIdChanged",
-        "sessionLoaded",
-        "sessionLoadFailed",
-      ],
+      ["allSessions", "sessionCreated", "activeSessionChanged"],
       this
     );
+
+    this.ctx.sessionStore.watchSession((sessionId, session) => {
+      this.syncSession(sessionId, session);
+    });
+    this.ctx.sessionStore.watchSessionRemoved(() => {
+      this.setSessions(this.deriveTabs(), this.activeSessionId);
+    });
+    this.ctx.sessionStore.watchActive((sessionId) => {
+      if (sessionId) this.setActiveSession(sessionId);
+    });
 
     this.setupListeners();
   }
@@ -80,16 +89,7 @@ export class TabBarComponent implements MessageHandler {
   handleMessage(msg: ExtensionMessage): boolean | void {
     switch (msg.type) {
       case "allSessions": {
-        const sessions = msg.sessions || [];
-        sessions.forEach((s) => this.ctx.sessionStore.getOrCreate(s));
-        const tabs: SessionTab[] = this.ctx.sessionStore.getAll().map((s) => ({
-          sessionId: s.sessionId,
-          agentId: s.agentId,
-          agentName: s.agentName,
-          title: s.title,
-          isGenerating: s.isGenerating,
-          isLoading: s.isLoading,
-        }));
+        const tabs = this.deriveTabs();
         const targetActive = msg.activeSessionId || tabs[0]?.sessionId || null;
         this.setSessions(tabs, targetActive);
         if (targetActive) {
@@ -101,115 +101,11 @@ export class TabBarComponent implements MessageHandler {
 
       case "sessionCreated": {
         if (msg.session) {
-          this.ctx.sessionStore.getOrCreate(msg.session);
-          const tabs: SessionTab[] = this.ctx.sessionStore
-            .getAll()
-            .map((s) => ({
-              sessionId: s.sessionId,
-              agentId: s.agentId,
-              agentName: s.agentName,
-              title: s.title,
-              isGenerating: s.isGenerating,
-              isLoading: s.isLoading,
-            }));
-          this.setSessions(tabs, msg.session.sessionId);
+          this.setSessions(this.deriveTabs(), msg.session.sessionId);
           this.options.onTabSelect?.(
             msg.session.sessionId,
             msg.session.agentId
           );
-        }
-        return;
-      }
-
-      case "sessionIdChanged": {
-        if (msg.oldSessionId && msg.newSessionId) {
-          const tab = this.sessions.find(
-            (s) => s.sessionId === msg.oldSessionId
-          );
-          if (tab) {
-            tab.sessionId = msg.newSessionId;
-            if (msg.session) {
-              if (msg.session.agentId) tab.agentId = msg.session.agentId;
-              if (msg.session.agentName) tab.agentName = msg.session.agentName;
-              if (msg.session.title) tab.title = msg.session.title;
-              tab.isLoading = msg.session.isLoading ?? false;
-            } else {
-              tab.isLoading = false;
-            }
-          }
-          if (this.activeSessionId === msg.oldSessionId) {
-            this.activeSessionId = msg.newSessionId;
-          }
-          const tabEl = this.scrollArea.querySelector<HTMLElement>(
-            `.tab-item[data-session-id="${msg.oldSessionId}"]`
-          );
-          if (tabEl) {
-            tabEl.setAttribute("data-session-id", msg.newSessionId);
-            if (tab?.agentId) tabEl.setAttribute("data-agent-id", tab.agentId);
-            const titleEl = tabEl.querySelector<HTMLElement>(".tab-title");
-            if (titleEl && tab?.title) titleEl.textContent = tab.title;
-            tabEl.setAttribute(
-              "acp-title",
-              `${tab?.agentName || tab?.agentId || "Agent"}: ${tab?.title || "New session"}`
-            );
-            const genEl = tabEl.querySelector<HTMLElement>(
-              ".tab-generating-indicator"
-            );
-            if (genEl) {
-              genEl.style.display =
-                tab?.isLoading || tab?.isGenerating ? "inline-block" : "none";
-            }
-          }
-        }
-        return;
-      }
-
-      case "sessionLoaded": {
-        if (msg.sessionId) {
-          this.updateSession(msg.sessionId, { isLoading: false });
-        }
-        return;
-      }
-
-      case "sessionLoadFailed": {
-        if (msg.sessionId) {
-          this.updateSession(msg.sessionId, { isLoading: false });
-        }
-        return;
-      }
-
-      case "sessionUpdated": {
-        if (msg.sessionId) {
-          const session = this.ctx.sessionStore.get(msg.sessionId);
-          if (session && msg.title) {
-            session.title = msg.title;
-          }
-          if (session && msg.agentName) {
-            session.agentName = msg.agentName;
-          }
-          this.updateSession(msg.sessionId, {
-            title: msg.title,
-            agentName: msg.agentName,
-            isLoading: msg.isLoading,
-          });
-        }
-        return;
-      }
-
-      case "sessionClosed": {
-        if (msg.sessionId) {
-          this.ctx.sessionStore.remove(msg.sessionId);
-          const tabs: SessionTab[] = this.ctx.sessionStore
-            .getAll()
-            .map((s) => ({
-              sessionId: s.sessionId,
-              agentId: s.agentId,
-              agentName: s.agentName,
-              title: s.title,
-              isGenerating: s.isGenerating,
-              isLoading: s.isLoading,
-            }));
-          this.setSessions(tabs, this.activeSessionId);
         }
         return;
       }
@@ -331,6 +227,39 @@ export class TabBarComponent implements MessageHandler {
         }
       }
     }
+  }
+
+  // -------------------------------------------------------------------
+  // Store-driven view sync
+  // -------------------------------------------------------------------
+
+  private deriveTabs(): SessionTab[] {
+    return this.ctx.sessionStore.getAll().map((s) => ({
+      sessionId: s.sessionId,
+      agentId: s.agentId,
+      agentName: s.agentName,
+      title: s.title,
+      isGenerating: s.isGenerating,
+      isLoading: s.isLoading,
+    }));
+  }
+
+  /**
+   * Apply one committed store change to the tab strip: patch the existing
+   * tab's DOM, or rebuild the strip when the change introduced a session the
+   * view does not know yet.
+   */
+  private syncSession(sessionId: string, session: Readonly<SessionData>): void {
+    if (!this.sessions.some((s) => s.sessionId === sessionId)) {
+      this.setSessions(this.deriveTabs(), this.activeSessionId);
+      return;
+    }
+    this.updateSession(sessionId, {
+      title: session.title,
+      agentName: session.agentName,
+      isGenerating: session.isGenerating,
+      isLoading: session.isLoading ?? false,
+    });
   }
 
   private render(): void {
