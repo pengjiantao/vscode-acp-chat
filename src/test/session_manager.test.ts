@@ -314,6 +314,182 @@ suite("SessionManager", () => {
         "User message should be received before agent message"
       );
     });
+
+    test("should capture commands broadcast before the loadSession response", async () => {
+      // Regression: commands arriving during the load replay (before the
+      // response registers the session) used to be dropped by a single-slot
+      // pendingCommands that loadSession never consumed.
+      const timingSpawn = (
+        _command: string,
+        _args: string[],
+        _options: unknown
+      ): ChildProcess => {
+        return createMockProcess({
+          enableLoadSession: true,
+          emitCommandsOnLoad: "pre-response",
+        }) as unknown as ChildProcess;
+      };
+      const timingClient = new ACPClient({
+        agentConfig: {
+          id: "mock-agent",
+          name: "Mock Agent",
+          command: "mock",
+          args: [],
+        },
+        spawn: timingSpawn,
+        skipAvailabilityCheck: true,
+      });
+
+      try {
+        await timingClient.connect();
+        await timingClient.loadSession({
+          sessionId: "loaded-session",
+          cwd: "/test/dir",
+        });
+        const commands =
+          timingClient.getSessionMetadata("loaded-session")?.commands;
+        assert.ok(commands, "commands must be captured for the loaded session");
+        assert.strictEqual(commands.length, 3);
+      } finally {
+        timingClient.dispose();
+      }
+    });
+
+    test("should capture commands broadcast after the loadSession response without configOptions", async () => {
+      const timingSpawn = (
+        _command: string,
+        _args: string[],
+        _options: unknown
+      ): ChildProcess => {
+        return createMockProcess({
+          enableLoadSession: true,
+          emitCommandsOnLoad: "post-response",
+        }) as unknown as ChildProcess;
+      };
+      const timingClient = new ACPClient({
+        agentConfig: {
+          id: "mock-agent",
+          name: "Mock Agent",
+          command: "mock",
+          args: [],
+        },
+        spawn: timingSpawn,
+        skipAvailabilityCheck: true,
+      });
+
+      try {
+        await timingClient.connect();
+        await timingClient.loadSession({
+          sessionId: "loaded-session",
+          cwd: "/test/dir",
+        });
+        // The broadcast trails the load response on the stream; give the
+        // client's update handler a moment to process it (the host mirrors
+        // this with sessionUpdateNotifier.waitForIdle()).
+        await new Promise((resolve) => setTimeout(resolve, 100));
+        const commands =
+          timingClient.getSessionMetadata("loaded-session")?.commands;
+        assert.ok(
+          commands,
+          "post-response broadcast must surface through getSessionMetadata"
+        );
+        assert.strictEqual(commands.length, 3);
+      } finally {
+        timingClient.dispose();
+      }
+    });
+
+    test("should capture commands for the loaded session without touching the new session's", async () => {
+      // "Create a session, then load a history session" flow: each session's
+      // commands must be tracked independently (per-session pending slots).
+      const timingSpawn = (
+        _command: string,
+        _args: string[],
+        _options: unknown
+      ): ChildProcess => {
+        return createMockProcess({
+          enableLoadSession: true,
+          emitCommandsOnLoad: "pre-response",
+        }) as unknown as ChildProcess;
+      };
+      const timingClient = new ACPClient({
+        agentConfig: {
+          id: "mock-agent",
+          name: "Mock Agent",
+          command: "mock",
+          args: [],
+        },
+        spawn: timingSpawn,
+        skipAvailabilityCheck: true,
+      });
+
+      try {
+        await timingClient.connect();
+        const newSession = await timingClient.newSession("/test/dir");
+        const newCommands = timingClient.getSessionMetadata(
+          newSession.sessionId
+        )?.commands;
+        assert.ok(newCommands, "new session commands captured");
+        assert.strictEqual(newCommands.length, 3);
+
+        await timingClient.loadSession({
+          sessionId: "loaded-session",
+          cwd: "/test/dir",
+        });
+        const loadedCommands =
+          timingClient.getSessionMetadata("loaded-session")?.commands;
+        assert.ok(loadedCommands, "loaded session commands captured");
+        assert.strictEqual(loadedCommands.length, 3);
+
+        // The loaded session's commands must not have clobbered the new
+        // session's metadata entry.
+        assert.strictEqual(
+          timingClient.getSessionMetadata(newSession.sessionId)?.commands
+            ?.length,
+          3
+        );
+      } finally {
+        timingClient.dispose();
+      }
+    });
+
+    test("should capture commands when the load response carries configOptions", async () => {
+      const timingSpawn = (
+        _command: string,
+        _args: string[],
+        _options: unknown
+      ): ChildProcess => {
+        return createMockProcess({
+          enableLoadSession: true,
+          useConfigOptions: true,
+          emitCommandsOnLoad: "pre-response",
+        }) as unknown as ChildProcess;
+      };
+      const timingClient = new ACPClient({
+        agentConfig: {
+          id: "mock-agent",
+          name: "Mock Agent",
+          command: "mock",
+          args: [],
+        },
+        spawn: timingSpawn,
+        skipAvailabilityCheck: true,
+      });
+
+      try {
+        await timingClient.connect();
+        await timingClient.loadSession({
+          sessionId: "loaded-session",
+          cwd: "/test/dir",
+        });
+        const metadata = timingClient.getSessionMetadata("loaded-session");
+        assert.ok(metadata?.commands, "commands captured with configOptions");
+        assert.strictEqual(metadata.commands.length, 3);
+        assert.ok(metadata.genericConfigOptions.length > 0);
+      } finally {
+        timingClient.dispose();
+      }
+    });
   });
 
   suite("getAgentCapabilities", () => {

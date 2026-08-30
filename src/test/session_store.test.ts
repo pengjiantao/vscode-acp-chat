@@ -157,6 +157,43 @@ suite("SessionStore Test Suite", () => {
     assert.strictEqual(store.get("s1")?.modes?.currentModeId, "m2");
   });
 
+  test("sessionMetadata without commands (null) preserves the previously received list", () => {
+    const store = new SessionStore();
+    store.getOrCreate(tab({ sessionId: "s1" }));
+
+    // Live broadcast from the agent during a history load.
+    store.handleMessage({
+      type: "availableCommands",
+      agentId: "test-agent",
+      sessionId: "s1",
+      commands: [{ name: "plan", description: "Plan" }],
+    });
+
+    // Host metadata arrives after the load completes with no cached commands
+    // for the session — it must not wipe what the live broadcast delivered.
+    store.handleMessage({
+      type: "sessionMetadata",
+      agentId: "test-agent",
+      sessionId: "s1",
+      modes: null,
+      models: null,
+      commands: null,
+    });
+    assert.strictEqual(store.get("s1")?.commands.length, 1);
+    assert.strictEqual(store.get("s1")?.commands[0].name, "plan");
+
+    // An explicit empty list (the agent advertised no commands) still clears.
+    store.handleMessage({
+      type: "sessionMetadata",
+      agentId: "test-agent",
+      sessionId: "s1",
+      modes: null,
+      models: null,
+      commands: [],
+    });
+    assert.deepStrictEqual(store.get("s1")?.commands, []);
+  });
+
   test("sessionCopy deep-copies metadata into a fork record without flags", () => {
     const store = new SessionStore();
     store.getOrCreate(tab({ sessionId: "src", title: "Source" }));

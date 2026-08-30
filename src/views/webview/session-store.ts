@@ -493,15 +493,19 @@ export class SessionStore implements MessageHandler {
         });
         break;
 
-      case "sessionMetadata":
+      case "sessionMetadata": {
+        // `commands: null` means "unknown to the host" (no cached metadata),
+        // not "empty" — the live `availableCommands` messages own clearing, so
+        // don't clobber a command list the host never supplied.
         this.update(targetSessionId, {
           modes: msg.modes ?? null,
           models: msg.models ?? null,
           genericConfigOptions: msg.genericConfigOptions ?? [],
-          commands: msg.commands ?? [],
+          ...(msg.commands ? { commands: msg.commands } : {}),
           ...(msg.starredModels ? { starredModels: msg.starredModels } : {}),
         });
         break;
+      }
 
       case "availableCommands":
         this.update(targetSessionId, { commands: msg.commands ?? [] });

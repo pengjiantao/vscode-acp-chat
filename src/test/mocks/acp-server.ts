@@ -19,6 +19,13 @@ export interface MockACPServerOptions {
   enableAdditionalDirectories?: boolean;
   useConfigOptions?: boolean;
   emitUsageUpdate?: UsageUpdatePayload | null;
+  /**
+   * When set, `session/load` also broadcasts `available_commands_update` for
+   * the loaded session, either before (spec-typical replay order) or after
+   * the load response. Default: never (mirrors agents that only advertise
+   * commands on session/new).
+   */
+  emitCommandsOnLoad?: "pre-response" | "post-response";
 }
 
 interface MockSession {
@@ -40,6 +47,7 @@ export class MockACPServer {
   private enableAdditionalDirectories: boolean;
   private useConfigOptions: boolean;
   private emitUsageUpdate: UsageUpdatePayload | null;
+  private emitCommandsOnLoad: "pre-response" | "post-response" | null;
 
   readonly stdin: Writable;
   readonly stdout: Readable;
@@ -64,6 +72,7 @@ export class MockACPServer {
       options.enableAdditionalDirectories ?? false;
     this.useConfigOptions = options.useConfigOptions ?? false;
     this.emitUsageUpdate = options.emitUsageUpdate ?? null;
+    this.emitCommandsOnLoad = options.emitCommandsOnLoad ?? null;
 
     this.stdin = new Writable({
       write: (chunk, _encoding, callback) => {
@@ -162,17 +171,8 @@ export class MockACPServer {
     }
   }
 
-  private handleNewSession(id: number, params?: Record<string, unknown>): void {
-    const sessionId = `mock-session-${++this.sessionCounter}`;
-    const cwd = (params?.cwd as string) || process.cwd();
-
-    this.sessions.set(sessionId, {
-      id: sessionId,
-      cwd,
-      pendingPrompt: null,
-      messageHistory: [],
-    });
-
+  /** Slash commands advertised on session/new (and optionally on session/load). */
+  private broadcastAvailableCommands(sessionId: string): void {
     this.sendSessionUpdate(sessionId, {
       sessionUpdate: "available_commands_update",
       availableCommands: [
@@ -189,6 +189,67 @@ export class MockACPServer {
         },
       ],
     });
+  }
+
+  /** Fresh configOptions payload (new ACP format), mirroring newer agents. */
+  private buildConfigOptions(): acp.SessionConfigOption[] {
+    return [
+      {
+        id: "model",
+        name: "Model",
+        category: "model",
+        type: "select",
+        currentValue: "anthropic/claude-3-sonnet",
+        options: [
+          {
+            value: "anthropic/claude-3-sonnet",
+            name: "Anthropic/Claude 3 Sonnet",
+          },
+          {
+            value: "anthropic/claude-3-opus",
+            name: "Anthropic/Claude 3 Opus",
+          },
+        ],
+      },
+      {
+        id: "mode",
+        name: "Session Mode",
+        category: "mode",
+        type: "select",
+        currentValue: "code",
+        options: [
+          { value: "code", name: "Code" },
+          { value: "architect", name: "Architect" },
+        ],
+      },
+      {
+        id: "thought_level",
+        name: "Thought Level",
+        category: "thought_level",
+        type: "select",
+        currentValue: "medium",
+        options: [
+          { value: "off", name: "Off" },
+          { value: "low", name: "Low" },
+          { value: "medium", name: "Medium" },
+          { value: "high", name: "High" },
+        ],
+      },
+    ];
+  }
+
+  private handleNewSession(id: number, params?: Record<string, unknown>): void {
+    const sessionId = `mock-session-${++this.sessionCounter}`;
+    const cwd = (params?.cwd as string) || process.cwd();
+
+    this.sessions.set(sessionId, {
+      id: sessionId,
+      cwd,
+      pendingPrompt: null,
+      messageHistory: [],
+    });
+
+    this.broadcastAvailableCommands(sessionId);
 
     const response: acp.NewSessionResponse = {
       sessionId,
@@ -204,49 +265,7 @@ export class MockACPServer {
     // If useConfigOptions is true, also include configOptions (new ACP format)
     // and remove models/modes to simulate newer agents like OpenCode
     if (this.useConfigOptions) {
-      response.configOptions = [
-        {
-          id: "model",
-          name: "Model",
-          category: "model",
-          type: "select",
-          currentValue: "anthropic/claude-3-sonnet",
-          options: [
-            {
-              value: "anthropic/claude-3-sonnet",
-              name: "Anthropic/Claude 3 Sonnet",
-            },
-            {
-              value: "anthropic/claude-3-opus",
-              name: "Anthropic/Claude 3 Opus",
-            },
-          ],
-        },
-        {
-          id: "mode",
-          name: "Session Mode",
-          category: "mode",
-          type: "select",
-          currentValue: "code",
-          options: [
-            { value: "code", name: "Code" },
-            { value: "architect", name: "Architect" },
-          ],
-        },
-        {
-          id: "thought_level",
-          name: "Thought Level",
-          category: "thought_level",
-          type: "select",
-          currentValue: "medium",
-          options: [
-            { value: "off", name: "Off" },
-            { value: "low", name: "Low" },
-            { value: "medium", name: "Medium" },
-            { value: "high", name: "High" },
-          ],
-        },
-      ];
+      response.configOptions = this.buildConfigOptions();
       // Remove old format fields to simulate new agents
       delete response.modes;
     }
@@ -470,17 +489,34 @@ export class MockACPServer {
     params?: Record<string, unknown>
   ): Promise<void> {
     const sessionId = params?.sessionId as string | undefined;
-    const session = sessionId ? this.sessions.get(sessionId) : null;
-
-    if (!session) {
+    if (!sessionId) {
       this.sendError(id, -32000, "Session not found");
       return;
+    }
+
+    // Simulate agent-side persistence: a history session can be restored even
+    // when this process never created it (direct session/load).
+    let session = this.sessions.get(sessionId);
+    if (!session) {
+      session = {
+        id: sessionId,
+        cwd: (params?.cwd as string) || process.cwd(),
+        pendingPrompt: null,
+        messageHistory: [],
+      };
+      this.sessions.set(sessionId, session);
     }
 
     // Replay the message history as session updates (fire and forget)
     this.replayHistory(session).catch((err) =>
       console.error("[MockServer] Error replaying history:", err)
     );
+
+    // Optionally advertise slash commands for the loaded session, before the
+    // response (spec-typical replay order) or after it.
+    if (this.emitCommandsOnLoad === "pre-response") {
+      this.broadcastAvailableCommands(sessionId);
+    }
 
     const response: acp.LoadSessionResponse = {
       modes: {
@@ -492,7 +528,18 @@ export class MockACPServer {
       },
     };
 
+    // If useConfigOptions is true, include configOptions (new ACP format) and
+    // remove models/modes, mirroring handleNewSession.
+    if (this.useConfigOptions) {
+      response.configOptions = this.buildConfigOptions();
+      delete response.modes;
+    }
+
     this.sendResponse(id, response);
+
+    if (this.emitCommandsOnLoad === "post-response") {
+      this.broadcastAvailableCommands(sessionId);
+    }
   }
 
   private async replayHistory(session: MockSession): Promise<void> {

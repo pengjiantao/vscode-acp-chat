@@ -379,7 +379,13 @@ export class ACPClient {
   private agentCtx: ClientContext | null = null;
   private state: ACPConnectionState = "disconnected";
   private sessionMetadataMap: Map<string, SessionMetadata> = new Map();
-  private pendingCommands: AvailableCommand[] | null = null;
+  /**
+   * Commands broadcast for a session that has no metadata entry yet — e.g.
+   * `available_commands_update` arrives during a `session/load` replay,
+   * before the response registers the session. Keyed by sessionId so
+   * concurrent sessions never capture each other's commands.
+   */
+  private pendingCommandsBySession: Map<string, AvailableCommand[]> = new Map();
   private agentCapabilities: AgentCapabilities | null = null;
   private stateChangeListeners: Set<StateChangeCallback> = new Set();
   private sessionUpdateListeners: Set<SessionUpdateCallback> = new Set();
@@ -751,8 +757,14 @@ export class ACPClient {
           ) {
             this.sessionMetadataMap.get(params.sessionId)!.commands =
               update.availableCommands;
-          } else {
-            this.pendingCommands = update.availableCommands;
+          } else if (params.sessionId) {
+            // No metadata entry yet — the session is still being created or
+            // loaded. Park the commands under their session id so the
+            // registration path can pick them up once the response arrives.
+            this.pendingCommandsBySession.set(
+              params.sessionId,
+              update.availableCommands
+            );
           }
         }
         await Promise.all(
@@ -994,6 +1006,16 @@ export class ACPClient {
       request
     );
 
+    // Commands broadcast during the load replay arrive before this response
+    // registers the session, so they sit in pendingCommandsBySession. Prefer
+    // them over anything recorded by an earlier registration of the same
+    // session — they reflect the agent's current state.
+    const pendingCommands =
+      this.pendingCommandsBySession.get(params.sessionId) ??
+      this.sessionMetadataMap.get(params.sessionId)?.commands ??
+      null;
+    this.pendingCommandsBySession.delete(params.sessionId);
+
     // Extract models/modes/generic config options from configOptions if available
     if (response.configOptions) {
       const converted = extractConfigOptions(response.configOptions);
@@ -1005,9 +1027,20 @@ export class ACPClient {
           converted.generic.length > 0
             ? converted.generic
             : (existing?.genericConfigOptions ?? []),
-        commands: existing?.commands ?? null,
+        commands: pendingCommands,
       };
       this.sessionMetadataMap.set(params.sessionId, metadata);
+    } else if (pendingCommands) {
+      // Old-format response without configOptions: still record the session
+      // so the replayed commands survive (sendSessionMetadata reads them from
+      // here and would otherwise report "unknown" and wipe the webview list).
+      const existing = this.sessionMetadataMap.get(params.sessionId);
+      this.sessionMetadataMap.set(params.sessionId, {
+        modes: existing?.modes ?? null,
+        models: existing?.models ?? null,
+        genericConfigOptions: existing?.genericConfigOptions ?? [],
+        commands: pendingCommands,
+      });
     }
 
     return response;
@@ -1172,13 +1205,15 @@ export class ACPClient {
     modes =
       modes ?? (response as { modes?: SessionModeState | null }).modes ?? null;
 
+    const pendingCommands =
+      this.pendingCommandsBySession.get(response.sessionId) ?? null;
+    this.pendingCommandsBySession.delete(response.sessionId);
     this.sessionMetadataMap.set(response.sessionId, {
       modes,
       models,
       genericConfigOptions,
-      commands: this.pendingCommands,
+      commands: pendingCommands,
     });
-    this.pendingCommands = null;
 
     return response;
   }
@@ -1302,13 +1337,15 @@ export class ACPClient {
     // Fall back to old format if configOptions didn't provide model/mode
     modes = modes ?? response.modes ?? null;
 
+    const pendingCommands =
+      this.pendingCommandsBySession.get(response.sessionId) ?? null;
+    this.pendingCommandsBySession.delete(response.sessionId);
     this.sessionMetadataMap.set(response.sessionId, {
       modes,
       models,
       genericConfigOptions,
-      commands: this.pendingCommands,
+      commands: pendingCommands,
     });
-    this.pendingCommands = null;
 
     return response;
   }
@@ -1330,7 +1367,20 @@ export class ACPClient {
 
   /** Return cached session metadata (modes/models/generic config/commands) or null. */
   getSessionMetadata(sessionId: string): SessionMetadata | null {
-    return this.sessionMetadataMap.get(sessionId) ?? null;
+    const existing = this.sessionMetadataMap.get(sessionId);
+    if (existing) return existing;
+    const pending = this.pendingCommandsBySession.get(sessionId);
+    if (!pending) return null;
+    // Commands arrived for a session whose registration never created a
+    // metadata entry (e.g. an old-format session/load response). Expose them
+    // without materializing an entry, so bookkeeping that enumerates
+    // sessionMetadataMap (NES document fan-out) stays unaffected.
+    return {
+      modes: null,
+      models: null,
+      genericConfigOptions: [],
+      commands: pending,
+    };
   }
 
   /** Return the last recorded context-usage update for a session, if any. */
@@ -1566,7 +1616,7 @@ export class ACPClient {
     }
     this.teardownConnection();
     this.sessionMetadataMap.clear();
-    this.pendingCommands = null;
+    this.pendingCommandsBySession.clear();
     this.agentCapabilities = null;
     this.stateChangeListeners.clear();
     this.sessionUpdateListeners.clear();
