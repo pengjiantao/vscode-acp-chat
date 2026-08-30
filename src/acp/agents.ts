@@ -14,6 +14,10 @@ export interface AgentConfig {
   description?: string;
   env?: Record<string, string>;
   custom?: boolean;
+  /** Official website / documentation URL, shown as a link in the install picker. */
+  homepage?: string;
+  /** npm package name when the CLI can be installed globally via npm. */
+  npmPackage?: string;
 }
 
 /**
@@ -30,6 +34,8 @@ export const AGENTS: AgentConfig[] = [
     command: "opencode",
     args: ["acp"],
     description: "Open-source AI coding agent",
+    homepage: "https://opencode.ai",
+    npmPackage: "opencode-ai",
   },
   {
     id: "claude-code",
@@ -37,6 +43,8 @@ export const AGENTS: AgentConfig[] = [
     command: "npx",
     args: ["-y", "@agentclientprotocol/claude-agent-acp@latest"],
     description: "Anthropic Claude Code CLI agent",
+    homepage: "https://claude.ai/code",
+    npmPackage: "@anthropic-ai/claude-code",
   },
   {
     id: "codex",
@@ -44,6 +52,8 @@ export const AGENTS: AgentConfig[] = [
     command: "npx",
     args: ["-y", "@agentclientprotocol/codex-acp@latest"],
     description: "OpenAI Codex CLI agent",
+    homepage: "https://github.com/openai/codex",
+    npmPackage: "@openai/codex",
   },
   {
     id: "gemini",
@@ -51,6 +61,8 @@ export const AGENTS: AgentConfig[] = [
     command: "gemini",
     args: ["--acp"],
     description: "Google Gemini CLI agent",
+    homepage: "https://github.com/google/gemini-cli",
+    npmPackage: "@google/gemini-cli",
   },
   {
     id: "goose",
@@ -58,6 +70,7 @@ export const AGENTS: AgentConfig[] = [
     command: "goose",
     args: ["acp"],
     description: "Block Goose extensible AI agent",
+    homepage: "https://block.github.io/goose/",
   },
   {
     id: "amp",
@@ -65,6 +78,8 @@ export const AGENTS: AgentConfig[] = [
     command: "amp",
     args: ["acp"],
     description: "Amp AI agent",
+    homepage: "https://ampcode.com",
+    npmPackage: "@ampcode/cli",
   },
   {
     id: "aider",
@@ -72,6 +87,7 @@ export const AGENTS: AgentConfig[] = [
     command: "aider",
     args: ["--acp"],
     description: "Aider AI pair programmer",
+    homepage: "https://aider.chat",
   },
   {
     id: "augment",
@@ -79,6 +95,8 @@ export const AGENTS: AgentConfig[] = [
     command: "augment",
     args: ["acp"],
     description: "Augment Code AI agent",
+    homepage: "https://www.augmentcode.com",
+    npmPackage: "@augmentcode/auggie",
   },
   {
     id: "kimi",
@@ -86,6 +104,7 @@ export const AGENTS: AgentConfig[] = [
     command: "kimi",
     args: ["--acp"],
     description: "Moonshot Kimi CLI agent",
+    homepage: "https://github.com/MoonshotAI/kimi-cli",
   },
   {
     id: "mistral-vibe",
@@ -93,6 +112,7 @@ export const AGENTS: AgentConfig[] = [
     command: "vibe",
     args: ["acp"],
     description: "Mistral Vibe CLI agent",
+    homepage: "https://github.com/mistralai/vibe",
   },
   {
     id: "openhands",
@@ -100,6 +120,7 @@ export const AGENTS: AgentConfig[] = [
     command: "openhands",
     args: ["acp"],
     description: "OpenHands autonomous software development agent",
+    homepage: "https://github.com/All-Hands-AI/OpenHands",
   },
   {
     id: "qwen-code",
@@ -107,6 +128,8 @@ export const AGENTS: AgentConfig[] = [
     command: "qwen",
     args: ["--acp"],
     description: "Alibaba Qwen Code CLI agent",
+    homepage: "https://github.com/QwenLM/qwen-code",
+    npmPackage: "@qwen-code/qwen-code",
   },
   {
     id: "kiro",
@@ -114,6 +137,7 @@ export const AGENTS: AgentConfig[] = [
     command: "kiro-cli",
     args: ["acp"],
     description: "Kiro AI agent",
+    homepage: "https://kiro.dev",
   },
   {
     id: "cursor",
@@ -121,6 +145,7 @@ export const AGENTS: AgentConfig[] = [
     command: "cursor-agent",
     args: ["acp"],
     description: "Cursor CLI agent",
+    homepage: "https://cursor.com/cli",
   },
   {
     id: "codebuddy",
@@ -128,6 +153,8 @@ export const AGENTS: AgentConfig[] = [
     command: "codebuddy",
     args: ["--acp"],
     description: "CodeBuddy AI pair programmer",
+    homepage: "https://www.codebuddy.ai",
+    npmPackage: "@tencent-ai/codebuddy-code",
   },
   {
     id: "qoder",
@@ -135,6 +162,8 @@ export const AGENTS: AgentConfig[] = [
     command: "qoder",
     args: ["--acp"],
     description: "Qoder CLI agent (international)",
+    homepage: "https://qoder.com/cli",
+    npmPackage: "@qoder-ai/qodercli",
   },
   {
     id: "qoder-cn",
@@ -142,6 +171,7 @@ export const AGENTS: AgentConfig[] = [
     command: "qodercn",
     args: ["--acp"],
     description: "Qoder CLI CN agent (China)",
+    homepage: "https://qoder.com",
   },
 ];
 
@@ -244,4 +274,24 @@ export function isAgentAvailable(agentId: string): boolean {
   const agents = getAgentsWithStatus();
   const agent = agents.find((a) => a.id === agentId);
   return agent?.available ?? false;
+}
+
+/**
+ * Returns the global npm install command for an agent, or undefined when the
+ * agent cannot be installed via npm.
+ */
+export function getNpmInstallCommand(agent: AgentConfig): string | undefined {
+  return agent.npmPackage ? `npm install -g ${agent.npmPackage}` : undefined;
+}
+
+/**
+ * Returns built-in agents whose CLI is not installed on this machine.
+ * Built-in agents replaced by a custom-agent configuration with the same id
+ * are excluded, since the user already provides their own command for them.
+ */
+export function getMissingBuiltinAgents(): AgentConfig[] {
+  const customIds = new Set(getCustomAgents().map((c) => c.id));
+  return AGENTS.filter(
+    (agent) => !customIds.has(agent.id) && !isCommandAvailable(agent.command)
+  );
 }

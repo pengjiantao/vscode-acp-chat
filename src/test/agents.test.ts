@@ -4,6 +4,8 @@ import {
   getAgent,
   getFirstAvailableAgent,
   getAgentsWithStatus,
+  getMissingBuiltinAgents,
+  getNpmInstallCommand,
 } from "../acp/agents";
 import { validateAgent } from "../acp/agent-validator";
 
@@ -100,6 +102,59 @@ suite("agents", () => {
           cmp <= 0,
           `Agent ${agents[i].name} should precede or equal ${agents[i + 1].name}`
         );
+      }
+    });
+  });
+
+  suite("getMissingBuiltinAgents", () => {
+    test("should only return built-in agents", () => {
+      const builtinIds = new Set(AGENTS.map((a) => a.id));
+      for (const agent of getMissingBuiltinAgents()) {
+        assert.ok(
+          builtinIds.has(agent.id),
+          `agent ${agent.id} should be a built-in agent`
+        );
+        assert.strictEqual(agent.custom, undefined);
+      }
+    });
+
+    test("should not return duplicate ids", () => {
+      const ids = getMissingBuiltinAgents().map((a) => a.id);
+      assert.strictEqual(new Set(ids).size, ids.length);
+    });
+  });
+
+  suite("getNpmInstallCommand", () => {
+    test("should build global install command for agents with npmPackage", () => {
+      const opencode = AGENTS.find((a) => a.id === "opencode");
+      assert.ok(opencode?.npmPackage, "opencode should have an npm package");
+      assert.strictEqual(
+        getNpmInstallCommand(opencode),
+        `npm install -g ${opencode.npmPackage}`
+      );
+    });
+
+    test("should return undefined for agents without npmPackage", () => {
+      const goose = AGENTS.find((a) => a.id === "goose");
+      assert.ok(goose);
+      assert.strictEqual(goose.npmPackage, undefined);
+      assert.strictEqual(getNpmInstallCommand(goose), undefined);
+    });
+
+    test("every npm-installable agent should also expose a homepage", () => {
+      for (const agent of AGENTS) {
+        if (agent.npmPackage) {
+          assert.ok(
+            agent.homepage,
+            `agent ${agent.id} has npmPackage but no homepage`
+          );
+        }
+        if (agent.homepage) {
+          assert.ok(
+            agent.homepage.startsWith("https://"),
+            `agent ${agent.id} homepage should be an https URL`
+          );
+        }
       }
     });
   });

@@ -13,6 +13,8 @@ import {
   getAgent,
   getFirstAvailableAgent,
   getAgentsWithStatus,
+  getMissingBuiltinAgents,
+  getNpmInstallCommand,
 } from "../acp/agents";
 import { DiffManager, LEGACY_SESSION } from "../acp/diff-manager";
 import { FileHandler } from "../acp/file-handler";
@@ -66,6 +68,39 @@ interface AgentPreference {
 }
 
 type AgentPreferences = Record<string, AgentPreference>;
+
+const EDIT_CUSTOM_AGENT_ITEM_BUTTON: vscode.QuickInputButton = {
+  iconPath: new vscode.ThemeIcon("edit"),
+  tooltip: "Edit this custom agent in settings",
+};
+
+const EDIT_CUSTOM_AGENTS_PICK_BUTTON: vscode.QuickInputButton = {
+  iconPath: new vscode.ThemeIcon("edit"),
+  tooltip: "Edit / add custom agents in settings",
+};
+
+const BROWSE_INSTALLABLE_AGENTS_BUTTON: vscode.QuickInputButton = {
+  iconPath: new vscode.ThemeIcon("add"),
+  tooltip: "Browse built-in agents that are not installed yet",
+};
+
+const OPEN_HOMEPAGE_ITEM_BUTTON: vscode.QuickInputButton = {
+  iconPath: new vscode.ThemeIcon("link-external"),
+  tooltip: "Open official website",
+};
+
+const COPY_INSTALL_ITEM_BUTTON: vscode.QuickInputButton = {
+  iconPath: new vscode.ThemeIcon("copy"),
+  tooltip: "Copy npm install command",
+};
+
+/** Opens the Settings UI focused on the custom agents configuration. */
+function openCustomAgentsSettings(): Thenable<unknown> {
+  return vscode.commands.executeCommand(
+    "workbench.action.openSettings",
+    "vscode-acp-chat.customAgents"
+  );
+}
 
 /** SDK tool input is opaque; surface it to the webview as-is. */
 function toToolCallRawInput(value: unknown): ToolCallRawInput | undefined {
@@ -2534,9 +2569,13 @@ export class ChatViewProvider
     const availableAgents = agents.filter((a) => a.available);
 
     if (availableAgents.length === 0) {
-      vscode.window.showWarningMessage(
-        "No available ACP agents found. Please install an agent CLI or configure custom agents in settings."
+      const choice = await vscode.window.showWarningMessage(
+        "No available ACP agents found. Please install an agent CLI or configure custom agents in settings.",
+        "Browse installable agents"
       );
+      if (choice === "Browse installable agents") {
+        this.showInstallableAgentsQuickPick();
+      }
       return;
     }
 
@@ -2545,12 +2584,14 @@ export class ChatViewProvider
       description: a.description || (a.custom ? "(Custom Agent)" : a.id),
       detail: a.args?.length ? `${a.command} ${a.args.join(" ")}` : a.command,
       id: a.id,
+      buttons: a.custom ? [EDIT_CUSTOM_AGENT_ITEM_BUTTON] : undefined,
     }));
 
     const quickPick = vscode.window.createQuickPick<(typeof items)[number]>();
     quickPick.items = items;
     quickPick.placeholder = "Select an AI agent to start a new session";
     quickPick.title = "VSCode ACP: New Session";
+    quickPick.buttons = [BROWSE_INSTALLABLE_AGENTS_BUTTON];
 
     const currentAgentItem = items.find(
       (item) => item.id === this.activeAgentId
@@ -2573,6 +2614,104 @@ export class ChatViewProvider
             error instanceof Error ? error.message : String(error);
           vscode.window.showErrorMessage(`Failed to start session: ${message}`);
         }
+      }
+    });
+
+    quickPick.onDidTriggerItemButton((e) => {
+      if (e.button === EDIT_CUSTOM_AGENT_ITEM_BUTTON) {
+        quickPick.hide();
+        void openCustomAgentsSettings();
+      }
+    });
+
+    quickPick.onDidTriggerButton((button) => {
+      if (button === BROWSE_INSTALLABLE_AGENTS_BUTTON) {
+        quickPick.hide();
+        this.showInstallableAgentsQuickPick();
+      }
+    });
+
+    quickPick.onDidHide(() => quickPick.dispose());
+    quickPick.show();
+  }
+
+  /**
+   * Shows built-in agents that are not installed on this machine, each with
+   * buttons to open the official website and copy the npm install command
+   * (when available). A title-bar edit button opens the custom agents settings.
+   */
+  public showInstallableAgentsQuickPick(): void {
+    const missing = getMissingBuiltinAgents();
+
+    if (missing.length === 0) {
+      vscode.window.showInformationMessage(
+        "All built-in agents are installed or replaced by custom agents. You can add more custom agents in settings."
+      );
+      return;
+    }
+
+    type InstallableAgentItem = vscode.QuickPickItem & {
+      agentId: string;
+      homepage?: string;
+      npmInstallCommand?: string;
+    };
+
+    const items: InstallableAgentItem[] = missing.map((a) => {
+      const npmInstallCommand = getNpmInstallCommand(a);
+      return {
+        label: a.name,
+        description: a.description || a.id,
+        detail: npmInstallCommand ?? a.homepage,
+        agentId: a.id,
+        homepage: a.homepage,
+        npmInstallCommand,
+        buttons: [
+          ...(a.homepage ? [OPEN_HOMEPAGE_ITEM_BUTTON] : []),
+          ...(npmInstallCommand ? [COPY_INSTALL_ITEM_BUTTON] : []),
+        ],
+      };
+    });
+
+    const quickPick = vscode.window.createQuickPick<InstallableAgentItem>();
+    quickPick.items = items;
+    quickPick.placeholder =
+      "Built-in agents not detected in $PATH — use the buttons to open the official site or copy the install command";
+    quickPick.title = "VSCode ACP: Install Agents";
+    quickPick.buttons = [EDIT_CUSTOM_AGENTS_PICK_BUTTON];
+    quickPick.matchOnDescription = true;
+
+    quickPick.onDidTriggerItemButton(async (e) => {
+      if (e.button === OPEN_HOMEPAGE_ITEM_BUTTON && e.item.homepage) {
+        await vscode.env.openExternal(vscode.Uri.parse(e.item.homepage));
+      } else if (
+        e.button === COPY_INSTALL_ITEM_BUTTON &&
+        e.item.npmInstallCommand
+      ) {
+        await vscode.env.clipboard.writeText(e.item.npmInstallCommand);
+        vscode.window.showInformationMessage(
+          `Copied to clipboard: ${e.item.npmInstallCommand}`
+        );
+      }
+    });
+
+    quickPick.onDidTriggerButton(() => {
+      quickPick.hide();
+      void openCustomAgentsSettings();
+    });
+
+    quickPick.onDidAccept(() => {
+      const selected = quickPick.selectedItems[0];
+      quickPick.hide();
+      if (!selected) {
+        return;
+      }
+      if (selected.npmInstallCommand) {
+        void vscode.env.clipboard.writeText(selected.npmInstallCommand);
+        vscode.window.showInformationMessage(
+          `Copied to clipboard: ${selected.npmInstallCommand}`
+        );
+      } else if (selected.homepage) {
+        void vscode.env.openExternal(vscode.Uri.parse(selected.homepage));
       }
     });
 
