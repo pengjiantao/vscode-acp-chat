@@ -1,6 +1,8 @@
 import { sessionIdOf } from "../message-utils";
 import type {
   AvailableCommand,
+  CompactionChunkMessage,
+  CompactionUpdateMessage,
   ElicitationCompleteMessage,
   ElicitationRequestMessage,
   ExtensionMessage,
@@ -21,6 +23,7 @@ import { BlockManager } from "../block/block-manager";
 import { TextBlock } from "../block/text-block";
 import { ToolBlock } from "../block/tool-block";
 import { ElicitationBlock } from "../block/elicitation-block";
+import { CompactionBlock } from "../block/compaction-block";
 
 /**
  * The wire `kind` string from the host is unconstrained (SDK type), while
@@ -56,6 +59,7 @@ export interface MessageListSessionState {
   streams: Map<string, MessageStream>;
   currentStreamId: string | null;
   elicitationBlocks: Map<string, ElicitationBlock>;
+  compactionBlocks: Map<string, CompactionBlock>;
   availableCommands: AvailableCommand[];
 }
 
@@ -65,6 +69,7 @@ export interface SessionMessageState {
   streams: Map<string, MessageStream>;
   currentStreamId: string | null;
   elicitationBlocks: Map<string, ElicitationBlock>;
+  compactionBlocks: Map<string, CompactionBlock>;
   isLoading?: boolean;
   loadingPlaceholderEl?: HTMLElement | null;
   availableCommands: AvailableCommand[];
@@ -131,6 +136,8 @@ export class MessageListComponent implements MessageHandler {
         "thoughtChunk",
         "toolCallStart",
         "toolCallComplete",
+        "compactionUpdate",
+        "compactionChunk",
         "elicitationRequest",
         "elicitationComplete",
         "elicitationCleared",
@@ -202,6 +209,7 @@ export class MessageListComponent implements MessageHandler {
         streams: new Map(),
         currentStreamId: null,
         elicitationBlocks: new Map(),
+        compactionBlocks: new Map(),
         availableCommands: [...this.availableCommands],
       };
       this.sessionStates.set(targetId, state);
@@ -336,6 +344,7 @@ export class MessageListComponent implements MessageHandler {
     }
     this.resetStreams(state);
     state.elicitationBlocks.clear();
+    state.compactionBlocks.clear();
     if (sessionId === (this.activeSessionId || "default")) {
       this.hideTypingIndicator();
       this.updateViewState();
@@ -501,6 +510,10 @@ export class MessageListComponent implements MessageHandler {
         return this.handleToolCallStart(session, msg);
       case "toolCallComplete":
         return this.handleToolCallComplete(session, msg);
+      case "compactionUpdate":
+        return this.handleCompactionUpdate(session, msg);
+      case "compactionChunk":
+        return this.handleCompactionChunk(session, msg);
       case "elicitationRequest":
         return this.handleElicitationRequest(session, msg);
       case "elicitationComplete":
@@ -678,6 +691,54 @@ export class MessageListComponent implements MessageHandler {
       if (session.sessionId === (this.activeSessionId || "default")) {
         this.scrollToBottom();
       }
+    }
+  }
+
+  // -------------------------------------------------------------------
+  // Compaction blocks
+  // -------------------------------------------------------------------
+
+  /**
+   * Create or patch the compaction block for an ACP `compaction_update`.
+   * Each compaction id gets its own block at the timeline position where
+   * the first update arrived; later updates patch it in place.
+   */
+  private handleCompactionUpdate(
+    session: SessionMessageState,
+    msg: CompactionUpdateMessage
+  ): void {
+    let block = session.compactionBlocks.get(msg.compactionId);
+    if (!block) {
+      block = new CompactionBlock(this.ctx, msg.compactionId);
+      session.compactionBlocks.set(msg.compactionId, block);
+      session.containerEl.appendChild(block.element);
+      if (session.sessionId === (this.activeSessionId || "default")) {
+        this.scrollToBottom(true);
+      }
+    }
+    block.setSummary(msg.summary);
+    block.setStatus(msg.status, msg.error);
+  }
+
+  /**
+   * Append one streamed summary chunk to the compaction block it belongs
+   * to. Chunks only arrive between the in_progress and terminal updates of
+   * the same id; a missing block means a stale or out-of-order event.
+   */
+  private handleCompactionChunk(
+    session: SessionMessageState,
+    msg: CompactionChunkMessage
+  ): void {
+    const block = session.compactionBlocks.get(msg.compactionId);
+    if (!block) {
+      console.warn(
+        `[Chat] compaction chunk for unknown compaction ${msg.compactionId} dropped`
+      );
+      return;
+    }
+    block.appendContent(msg.text);
+    if (session.sessionId === (this.activeSessionId || "default")) {
+      this.scrollToBottom();
     }
   }
 
@@ -1032,6 +1093,7 @@ export class MessageListComponent implements MessageHandler {
       for (const state of this.sessionStates.values()) {
         this.resetStreams(state);
         state.elicitationBlocks.clear();
+        state.compactionBlocks.clear();
         state.isLoading = false;
         if (state.loadingPlaceholderEl) {
           state.loadingPlaceholderEl.remove();
@@ -1408,6 +1470,7 @@ export class MessageListComponent implements MessageHandler {
       streams: new Map(session.streams),
       currentStreamId: session.currentStreamId,
       elicitationBlocks: new Map(session.elicitationBlocks),
+      compactionBlocks: new Map(session.compactionBlocks),
       availableCommands: [...session.availableCommands],
     };
   }
@@ -1420,6 +1483,7 @@ export class MessageListComponent implements MessageHandler {
     session.containerEl.innerHTML = "";
     this.resetStreams(session);
     session.elicitationBlocks.clear();
+    session.compactionBlocks.clear();
     if (state) {
       for (const node of state.nodes) {
         session.containerEl.appendChild(node);
@@ -1427,6 +1491,7 @@ export class MessageListComponent implements MessageHandler {
       session.streams = new Map(state.streams);
       session.currentStreamId = state.currentStreamId;
       session.elicitationBlocks = new Map(state.elicitationBlocks);
+      session.compactionBlocks = new Map(state.compactionBlocks);
       session.availableCommands = [...state.availableCommands];
     }
     if (session.sessionId === (this.activeSessionId || "default")) {

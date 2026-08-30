@@ -1780,6 +1780,38 @@ export class ChatViewProvider
         );
         this.sendContextUsage(agentId, sessionId);
       }
+    } else if (update.sessionUpdate === "compaction_update") {
+      // Preserve the protocol patch semantics for `summary`: omitted keeps
+      // the current summary, null clears it, an array replaces it.
+      let summary: string[] | null | undefined;
+      if (update.summary === undefined) {
+        summary = undefined;
+      } else if (update.summary === null) {
+        summary = null;
+      } else {
+        summary = update.summary
+          .filter((block) => block.type === "text")
+          .map((block) => block.text);
+      }
+      this.postMessage({
+        type: "compactionUpdate",
+        agentId,
+        sessionId,
+        compactionId: update.compactionId,
+        status: update.status,
+        error: update.error ?? undefined,
+        summary,
+      });
+    } else if (update.sessionUpdate === "compaction_summary_chunk") {
+      if (update.content?.type === "text") {
+        this.postMessage({
+          type: "compactionChunk",
+          agentId,
+          sessionId,
+          compactionId: update.compactionId,
+          text: update.content.text,
+        });
+      }
     }
   }
 

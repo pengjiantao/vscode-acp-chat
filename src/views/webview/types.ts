@@ -412,6 +412,29 @@ export interface ToolCallCompleteMessage {
   duration?: number;
 }
 
+export interface CompactionUpdateMessage {
+  type: "compactionUpdate";
+  agentId: string;
+  sessionId: string;
+  compactionId: string;
+  /** ACP compaction lifecycle status (`in_progress`, `completed`, `failed`, `cancelled`). */
+  status: string;
+  error?: string;
+  /**
+   * Protocol patch semantics preserved: omitted = keep current summary,
+   * `null` = clear, array = complete replacement (text blocks only).
+   */
+  summary?: string[] | null;
+}
+
+export interface CompactionChunkMessage {
+  type: "compactionChunk";
+  agentId: string;
+  sessionId: string;
+  compactionId: string;
+  text: string;
+}
+
 export interface ModeUpdateMessage {
   type: "modeUpdate";
   agentId: string;
@@ -564,6 +587,8 @@ export type ExtensionMessage =
   | UserMessageMessage
   | ToolCallStartMessage
   | ToolCallCompleteMessage
+  | CompactionUpdateMessage
+  | CompactionChunkMessage
   | ModeUpdateMessage
   | AvailableCommandsMessage
   | PlanMessage

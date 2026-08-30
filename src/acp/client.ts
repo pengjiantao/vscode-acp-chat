@@ -945,6 +945,11 @@ export class ACPClient {
             },
             // Advertise plan_update / plan_removed support (UNSTABLE capability).
             plan: {},
+            // Spec-compliant agents only send compaction session updates when
+            // this is set (UNSTABLE capability).
+            session: {
+              compaction: {},
+            },
             // Spec-compliant agents only advertise terminal-type auth
             // methods when this is set; AuthManager runs the agent's own
             // TUI in an integrated terminal for those.

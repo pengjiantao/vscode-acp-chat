@@ -1808,6 +1808,166 @@ suite("ChatViewProvider", () => {
     });
   });
 
+  suite("Compaction Session Updates", () => {
+    function createProviderWithCapture() {
+      const provider = ChatViewProvider.createForTest(
+        mockExtensionUri,
+        acpClient as any,
+        memento as any
+      );
+      const messages: any[] = [];
+      (provider as any).postMessage = (msg: any) => messages.push(msg);
+      return { provider, messages };
+    }
+
+    test("forwards compaction_update in_progress to webview", async () => {
+      const { provider, messages } = createProviderWithCapture();
+
+      await (provider as any).handleSessionUpdate("test-agent", {
+        sessionId: "test",
+        update: {
+          sessionUpdate: "compaction_update",
+          compactionId: "c-1",
+          status: "in_progress",
+        },
+      });
+
+      const msg = messages.find((m) => m.type === "compactionUpdate");
+      assert.ok(msg, "compactionUpdate message should be posted");
+      assert.strictEqual(msg.compactionId, "c-1");
+      assert.strictEqual(msg.status, "in_progress");
+      assert.strictEqual(msg.summary, undefined);
+      assert.strictEqual(msg.error, undefined);
+    });
+
+    test("preserves summary patch semantics (omitted / null / replace)", async () => {
+      const { provider, messages } = createProviderWithCapture();
+
+      await (provider as any).handleSessionUpdate("test-agent", {
+        sessionId: "test",
+        update: {
+          sessionUpdate: "compaction_update",
+          compactionId: "c-1",
+          status: "in_progress",
+        },
+      });
+      await (provider as any).handleSessionUpdate("test-agent", {
+        sessionId: "test",
+        update: {
+          sessionUpdate: "compaction_update",
+          compactionId: "c-1",
+          status: "completed",
+          summary: [{ type: "text", text: "kept" }],
+        },
+      });
+      await (provider as any).handleSessionUpdate("test-agent", {
+        sessionId: "test",
+        update: {
+          sessionUpdate: "compaction_update",
+          compactionId: "c-1",
+          status: "completed",
+          summary: null,
+        },
+      });
+      await (provider as any).handleSessionUpdate("test-agent", {
+        sessionId: "test",
+        update: {
+          sessionUpdate: "compaction_update",
+          compactionId: "c-1",
+          status: "completed",
+          summary: [],
+        },
+      });
+
+      const msgs = messages.filter((m) => m.type === "compactionUpdate");
+      assert.strictEqual(msgs.length, 4);
+      assert.strictEqual(
+        msgs[0].summary,
+        undefined,
+        "omitted = patch not sent"
+      );
+      assert.deepStrictEqual(msgs[1].summary, ["kept"], "array = replace");
+      assert.strictEqual(msgs[2].summary, null, "null = clear");
+      assert.deepStrictEqual(msgs[3].summary, [], "empty array = clear");
+    });
+
+    test("extracts only text blocks from replacement summary", async () => {
+      const { provider, messages } = createProviderWithCapture();
+
+      await (provider as any).handleSessionUpdate("test-agent", {
+        sessionId: "test",
+        update: {
+          sessionUpdate: "compaction_update",
+          compactionId: "c-1",
+          status: "completed",
+          summary: [
+            { type: "text", text: "part one" },
+            { type: "image", data: "aGk=", mimeType: "image/png" },
+            { type: "text", text: "part two" },
+          ],
+        },
+      });
+
+      const msg = messages.find((m) => m.type === "compactionUpdate");
+      assert.ok(msg);
+      assert.deepStrictEqual(msg.summary, ["part one", "part two"]);
+    });
+
+    test("forwards failed status with error", async () => {
+      const { provider, messages } = createProviderWithCapture();
+
+      await (provider as any).handleSessionUpdate("test-agent", {
+        sessionId: "test",
+        update: {
+          sessionUpdate: "compaction_update",
+          compactionId: "c-1",
+          status: "failed",
+          error: "context too large",
+        },
+      });
+
+      const msg = messages.find((m) => m.type === "compactionUpdate");
+      assert.ok(msg);
+      assert.strictEqual(msg.status, "failed");
+      assert.strictEqual(msg.error, "context too large");
+    });
+
+    test("forwards text compaction_summary_chunk and drops non-text", async () => {
+      const { provider, messages } = createProviderWithCapture();
+
+      await (provider as any).handleSessionUpdate("test-agent", {
+        sessionId: "test",
+        update: {
+          sessionUpdate: "compaction_summary_chunk",
+          compactionId: "c-1",
+          content: { type: "text", text: "chunk one " },
+        },
+      });
+      await (provider as any).handleSessionUpdate("test-agent", {
+        sessionId: "test",
+        update: {
+          sessionUpdate: "compaction_summary_chunk",
+          compactionId: "c-1",
+          content: { type: "image", data: "aGk=", mimeType: "image/png" },
+        },
+      });
+      await (provider as any).handleSessionUpdate("test-agent", {
+        sessionId: "test",
+        update: {
+          sessionUpdate: "compaction_summary_chunk",
+          compactionId: "c-1",
+          content: { type: "text", text: "chunk two" },
+        },
+      });
+
+      const chunks = messages.filter((m) => m.type === "compactionChunk");
+      assert.strictEqual(chunks.length, 2, "non-text chunks are ignored");
+      assert.strictEqual(chunks[0].compactionId, "c-1");
+      assert.strictEqual(chunks[0].text, "chunk one ");
+      assert.strictEqual(chunks[1].text, "chunk two");
+    });
+  });
+
   suite("Per-Model thought_level Preferences", () => {
     const defaultGenericConfigOptions = [
       {

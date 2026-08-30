@@ -15,6 +15,7 @@ import type {
   VsCodeApi,
   WebviewElements,
   Mention,
+  CompactionUpdateMessage,
   ElicitationRequestMessage,
 } from "../views/webview/types";
 import { ansiToHtml, hasAnsiCodes } from "../views/webview/ansi-render";
@@ -6618,6 +6619,248 @@ suite("Webview", () => {
       });
 
       assert.strictEqual(blocks().length, 0);
+    });
+  });
+
+  suite("Compaction Blocks", () => {
+    let dom: JSDOM;
+    let document: Document;
+    let window: DOMWindow;
+    let mockVsCode: ReturnType<typeof createMockVsCodeApi>;
+    let controller: WebviewController;
+
+    setup(() => {
+      dom = new JSDOM(createWebviewHTML(), {
+        runScripts: "dangerously",
+        url: "https://localhost",
+      });
+      document = dom.window.document;
+      window = dom.window;
+      mockVsCode = createMockVsCodeApi();
+      (global as any).Node = window.Node;
+      (global as any).NodeFilter = window.NodeFilter;
+      controller = new WebviewController(
+        mockVsCode,
+        document,
+        window as unknown as Window
+      );
+    });
+
+    teardown(() => {
+      dom.window.close();
+    });
+
+    /** Mirrors the harness in the main suite: queue rAF callbacks manually. */
+    function installAnimationFrameQueue() {
+      let nextFrameId = 1;
+      const frames: Array<{ id: number; callback: FrameRequestCallback }> = [];
+      (window as any).requestAnimationFrame = (
+        callback: FrameRequestCallback
+      ) => {
+        const id = nextFrameId++;
+        frames.push({ id, callback });
+        return id;
+      };
+      (window as any).cancelAnimationFrame = (id: number) => {
+        const index = frames.findIndex((frame) => frame.id === id);
+        if (index >= 0) {
+          frames.splice(index, 1);
+        }
+      };
+      return {
+        runAllFrames: () => {
+          while (frames.length > 0) {
+            const frame = frames.shift();
+            assert.ok(frame, "expected a queued animation frame");
+            frame.callback(Date.now());
+          }
+        },
+      };
+    }
+
+    function block(): HTMLElement | null {
+      return document.querySelector(".block-compaction");
+    }
+
+    function compactionUpdate(
+      overrides: Partial<CompactionUpdateMessage>
+    ): CompactionUpdateMessage {
+      return {
+        type: "compactionUpdate",
+        agentId: "test-agent",
+        sessionId: "session-1",
+        compactionId: "c-1",
+        status: "in_progress",
+        ...overrides,
+      };
+    }
+
+    test("creates an expanded block with spinner on in_progress", () => {
+      establishSession(controller);
+      controller.handleMessage(compactionUpdate({}));
+
+      const el = block();
+      assert.ok(el, "a compaction block should be inserted");
+      const details = el.querySelector("details");
+      assert.ok(details?.hasAttribute("open"), "block should be expanded");
+      assert.strictEqual(
+        el.querySelector(".compaction-title")?.textContent,
+        "Compacting context…"
+      );
+      assert.ok(
+        el.querySelector(".compaction-icon .codicon-loading"),
+        "icon should be the loading spinner"
+      );
+    });
+
+    test("appends chunk content with markdown rendering", () => {
+      const { runAllFrames } = installAnimationFrameQueue();
+      establishSession(controller);
+      controller.handleMessage(compactionUpdate({}));
+      controller.handleMessage({
+        type: "compactionChunk",
+        agentId: "test-agent",
+        sessionId: "session-1",
+        compactionId: "c-1",
+        text: "Summary with **bold**",
+      });
+      runAllFrames();
+
+      const content = block()?.querySelector(".compaction-content");
+      assert.ok(content?.innerHTML.includes("<strong>bold</strong>"));
+    });
+
+    test("completed replaces summary and collapses the block", () => {
+      const { runAllFrames } = installAnimationFrameQueue();
+      establishSession(controller);
+      controller.handleMessage(compactionUpdate({}));
+      controller.handleMessage({
+        type: "compactionChunk",
+        agentId: "test-agent",
+        sessionId: "session-1",
+        compactionId: "c-1",
+        text: "streamed draft",
+      });
+      controller.handleMessage(
+        compactionUpdate({
+          status: "completed",
+          summary: ["Final summary"],
+        })
+      );
+      runAllFrames();
+
+      const el = block();
+      assert.ok(el);
+      const details = el.querySelector("details");
+      assert.ok(!details?.hasAttribute("open"), "block should be collapsed");
+      assert.strictEqual(
+        el.querySelector(".compaction-title")?.textContent,
+        "Context Compacted"
+      );
+      assert.strictEqual(
+        el.querySelector(".compaction-content")?.innerHTML.trim(),
+        "<p>Final summary</p>"
+      );
+    });
+
+    test("omitted summary keeps content, null clears it", () => {
+      const { runAllFrames } = installAnimationFrameQueue();
+      establishSession(controller);
+      controller.handleMessage(compactionUpdate({}));
+      controller.handleMessage({
+        type: "compactionChunk",
+        agentId: "test-agent",
+        sessionId: "session-1",
+        compactionId: "c-1",
+        text: "draft text",
+      });
+      controller.handleMessage(compactionUpdate({ status: "in_progress" }));
+      runAllFrames();
+      assert.ok(
+        block()
+          ?.querySelector(".compaction-content")
+          ?.innerHTML.includes("draft text"),
+        "omitted summary must keep current content"
+      );
+
+      controller.handleMessage(
+        compactionUpdate({ status: "in_progress", summary: null })
+      );
+      runAllFrames();
+      assert.strictEqual(
+        block()?.querySelector(".compaction-content")?.innerHTML,
+        "",
+        "null summary must clear content"
+      );
+
+      controller.handleMessage({
+        type: "compactionChunk",
+        agentId: "test-agent",
+        sessionId: "session-1",
+        compactionId: "c-1",
+        text: "fresh draft",
+      });
+      controller.handleMessage(
+        compactionUpdate({ status: "in_progress", summary: [] })
+      );
+      runAllFrames();
+      assert.strictEqual(
+        block()?.querySelector(".compaction-content")?.innerHTML,
+        "",
+        "empty array summary must clear content"
+      );
+    });
+
+    test("failed keeps the block open and shows the error", () => {
+      establishSession(controller);
+      controller.handleMessage(
+        compactionUpdate({ status: "failed", error: "context too large" })
+      );
+
+      const el = block();
+      assert.ok(el);
+      assert.ok(
+        el.querySelector("details")?.hasAttribute("open"),
+        "failed block should stay open"
+      );
+      assert.strictEqual(
+        el.querySelector(".compaction-title")?.textContent,
+        "Compaction Failed"
+      );
+      assert.strictEqual(
+        el.querySelector(".compaction-error")?.textContent,
+        "context too large"
+      );
+    });
+
+    test("chunks for an unknown compaction id do not create a block", () => {
+      establishSession(controller);
+      controller.handleMessage({
+        type: "compactionChunk",
+        agentId: "test-agent",
+        sessionId: "session-1",
+        compactionId: "unknown",
+        text: "orphan",
+      });
+
+      assert.strictEqual(block(), null);
+    });
+
+    test("cancelled collapses the block without error", () => {
+      establishSession(controller);
+      controller.handleMessage(compactionUpdate({ status: "cancelled" }));
+
+      const el = block();
+      assert.ok(el);
+      assert.ok(!el.querySelector("details")?.hasAttribute("open"));
+      assert.strictEqual(
+        el.querySelector(".compaction-title")?.textContent,
+        "Compaction Cancelled"
+      );
+      assert.strictEqual(
+        (el.querySelector(".compaction-error") as HTMLElement).hidden,
+        true
+      );
     });
   });
 
