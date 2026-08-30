@@ -404,6 +404,17 @@ export class MessageListComponent implements MessageHandler {
             existing.containerEl.remove();
           }
           this.sessionStates.set(msg.newSessionId, state);
+          // The store's watchActive (which runs ahead of this router
+          // callback) already switched the active pointer and toggled
+          // visibility: every state still keyed oldSessionId was hidden and
+          // a fresh empty container was created for newSessionId — the one
+          // removed above. Re-derive the surviving container's visibility
+          // from the new key, or it stays display:none and every message
+          // appended afterwards is invisible until the next session switch.
+          state.containerEl.style.display =
+            msg.newSessionId === (this.activeSessionId || "default")
+              ? "flex"
+              : "none";
           if (shouldKeepLoading) {
             // Keep the placeholder — `clearSessionMessages` and later
             // `sessionLoaded` are responsible for dismissing it.
