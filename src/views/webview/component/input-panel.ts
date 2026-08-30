@@ -24,9 +24,11 @@ type PasteEventLike = {
 /**
  * Owns the rich input surface, nearby controls, and autocomplete.
  *
- * Implements {@link MessageHandler} to self-register for `addMention`
- * messages. Owns an {@link AutocompleteComponent} which independently
- * registers for `fileSearchResults`.
+ * Implements {@link MessageHandler} to self-register for `addMention` and
+ * `promptHistory` messages, and requests the active agent's recorded
+ * history on session switch so ArrowUp recall has data. Owns an
+ * {@link AutocompleteComponent} which independently registers for
+ * `fileSearchResults`.
  */
 export class InputPanelComponent implements MessageHandler {
   readonly elements: InputPanelElements;
@@ -86,8 +88,9 @@ export class InputPanelComponent implements MessageHandler {
       (entry) => this.fillFromEntry(entry)
     );
 
-    // Register for addMention messages.
+    // Register for addMention and promptHistory messages.
     ctx.messageRouter.register("addMention", this);
+    ctx.messageRouter.register("promptHistory", this);
 
     // Session-scoped UI state is derived from the SessionStore: restore the
     // incoming session's state on active-session switch, and follow the
@@ -103,6 +106,12 @@ export class InputPanelComponent implements MessageHandler {
         this.setGenerating(next.isGenerating);
         this.setLoading(next.isLoading ?? false);
         this.setAvailableCommands(next.commands ?? []);
+        // History is recorded per agent on the host: request the incoming
+        // session's agent set so ArrowUp recall has data.
+        this.ctx.vscode.postMessage({
+          type: "getPromptHistory",
+          agentId: next.agentId,
+        });
       } else {
         this.restoreInputState();
         this.setGenerating(false);
@@ -138,6 +147,12 @@ export class InputPanelComponent implements MessageHandler {
   handleMessage(msg: ExtensionMessage): boolean | void {
     if (msg.type === "addMention" && msg.mention) {
       this.insertMentionChip(msg.mention);
+      return;
+    }
+    if (msg.type === "promptHistory") {
+      if (msg.agentId && Array.isArray(msg.entries)) {
+        this.setHistory(msg.agentId, msg.entries);
+      }
       return;
     }
   }
@@ -308,14 +323,6 @@ export class InputPanelComponent implements MessageHandler {
     });
   }
 
-  /**
-   * Replace the recorded entries for one agent (host response to
-   * `getPromptHistory`).
-   */
-  setHistory(agentId: string, entries: PromptHistoryEntry[]): void {
-    this.historyByAgent.set(agentId, entries);
-  }
-
   clearInput(): void {
     this.elements.inputEl.innerHTML = "";
     this.adjustHeight();
@@ -482,6 +489,14 @@ export class InputPanelComponent implements MessageHandler {
 
     this.updateInputState();
     this.saveState();
+  }
+
+  /**
+   * Replace the recorded entries for one agent (host response to
+   * `getPromptHistory`).
+   */
+  private setHistory(agentId: string, entries: PromptHistoryEntry[]): void {
+    this.historyByAgent.set(agentId, entries);
   }
 
   /** Recorded entries for the active session's agent, oldest first. */

@@ -107,18 +107,6 @@ export class WebviewController implements MessageHandler {
     );
 
     // Wire cross-component dependencies
-    // Pull this agent's recorded prompt history on every active-session
-    // switch so ArrowUp recall has data; responses are keyed by agentId
-    // inside the input panel.
-    this.sessionStore.watchActive((sessionId) => {
-      const next = sessionId ? this.sessionStore.get(sessionId) : undefined;
-      if (!next) return;
-      this.ctx.vscode.postMessage({
-        type: "getPromptHistory",
-        agentId: next.agentId,
-      });
-    });
-
     this.messageList.onCopyToInput = (text) => {
       this.inputPanel.setTextAndFocus(text);
       this.stateService.flush();
@@ -338,12 +326,6 @@ export class WebviewController implements MessageHandler {
 
       case "permissionCleared":
         this.permissionDialog.dismiss();
-        return;
-
-      case "promptHistory":
-        if (msg.agentId && Array.isArray(msg.entries)) {
-          this.inputPanel.setHistory(msg.agentId, msg.entries);
-        }
         return;
     }
   }
