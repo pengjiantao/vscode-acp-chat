@@ -6,6 +6,7 @@ import { Readable, Writable } from "stream";
 import * as vscode from "vscode";
 import {
   ndJsonStream,
+  RequestError,
   type ClientConnection,
   type ClientContext,
   type SessionNotification,
@@ -54,6 +55,8 @@ import {
   type CreateElicitationRequest,
   type CreateElicitationResponse,
   type CompleteElicitationNotification,
+  type AuthMethod,
+  type AuthenticateResponse,
 } from "@agentclientprotocol/sdk";
 import * as acp from "@agentclientprotocol/sdk";
 import {
@@ -74,6 +77,17 @@ import {
   toMcpServerSse,
   type McpServerConfig,
 } from "../mcp";
+
+/**
+ * JSON-RPC error code agents return when a method (e.g. `session/new`)
+ * requires authentication that has not been performed yet.
+ */
+export const AUTH_REQUIRED_CODE = -32000;
+
+/** Check whether an error thrown by an ACP request is `auth_required`. */
+export function isAuthRequiredError(error: unknown): boolean {
+  return error instanceof RequestError && error.code === AUTH_REQUIRED_CODE;
+}
 
 export interface SessionModeState {
   availableModes: Array<{
@@ -387,6 +401,7 @@ export class ACPClient {
    */
   private pendingCommandsBySession: Map<string, AvailableCommand[]> = new Map();
   private agentCapabilities: AgentCapabilities | null = null;
+  private authMethods: AuthMethod[] = [];
   private stateChangeListeners: Set<StateChangeCallback> = new Set();
   private sessionUpdateListeners: Set<SessionUpdateCallback> = new Set();
   private stderrListeners: Set<StderrCallback> = new Set();
@@ -446,6 +461,14 @@ export class ACPClient {
   /** Return the active agent's display name. */
   getAgentName(): string {
     return this.agentConfig.name;
+  }
+
+  /**
+   * Return the active agent's spawn configuration (command/args/env).
+   * Used to launch the agent's own TUI for terminal-type auth methods.
+   */
+  getAgentConfig(): AgentConfig {
+    return this.agentConfig;
   }
 
   /** Register a connection-state-change listener. Returns an unsubscribe function. */
@@ -922,6 +945,12 @@ export class ACPClient {
             },
             // Advertise plan_update / plan_removed support (UNSTABLE capability).
             plan: {},
+            // Spec-compliant agents only advertise terminal-type auth
+            // methods when this is set; AuthManager runs the agent's own
+            // TUI in an integrated terminal for those.
+            auth: {
+              terminal: true,
+            },
           },
           clientInfo: {
             name: "vscode-acp-chat",
@@ -936,6 +965,7 @@ export class ACPClient {
       this.setState("connected");
       await this.reloadMcpServers();
       this.agentCapabilities = initResponse.agentCapabilities ?? null;
+      this.authMethods = initResponse.authMethods ?? [];
       return initResponse;
     } catch (error) {
       this.setState("error");
@@ -949,6 +979,17 @@ export class ACPClient {
    */
   getAgentCapabilities(): AgentCapabilities | null {
     return this.agentCapabilities;
+  }
+
+  /**
+   * Return the auth methods advertised during `initialize`.
+   *
+   * Entries with `type: "terminal"` must be run as an interactive agent
+   * process in a terminal and MUST NOT be passed to {@link authenticate};
+   * all other entries are `authenticate` method ids.
+   */
+  getAuthMethods(): AuthMethod[] {
+    return this.authMethods;
   }
 
   /**
@@ -1348,6 +1389,22 @@ export class ACPClient {
     });
 
     return response;
+  }
+
+  /**
+   * Authenticate with the agent using one of the agent-type auth methods
+   * advertised in the initialize response (see {@link getAuthMethods}).
+   *
+   * Deliberately not wrapped in a timeout: OAuth-style flows can take
+   * minutes and cancellation is handled by the caller.
+   */
+  async authenticate(methodId: string): Promise<AuthenticateResponse> {
+    if (!this.agentCtx) {
+      throw new Error("Not connected");
+    }
+    return this.agentCtx.request(acp.methods.agent.authenticate, {
+      methodId,
+    });
   }
 
   /**

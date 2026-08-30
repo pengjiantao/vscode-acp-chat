@@ -2,8 +2,13 @@ import * as vscode from "vscode";
 import * as path from "path";
 import { searchWorkspaceFiles } from "../utils/file-search";
 import { getAdditionalDirectories, getWorkspaceRoot } from "../utils/workspace";
-import { ACPClient, type ContextUsageUpdate } from "../acp/client";
+import {
+  ACPClient,
+  isAuthRequiredError,
+  type ContextUsageUpdate,
+} from "../acp/client";
 import { AgentPool } from "../acp/agent-pool";
+import { AuthManager } from "../acp/auth-manager";
 import {
   getAgent,
   getFirstAvailableAgent,
@@ -35,6 +40,8 @@ import {
   type CreateElicitationResponse,
   type CompleteElicitationNotification,
   type PlanEntry,
+  type NewSessionResponse,
+  type LoadSessionResponse,
 } from "@agentclientprotocol/sdk";
 import type {
   ExtensionMessage,
@@ -154,6 +161,7 @@ export class ChatViewProvider
   private fileHandler: FileHandler;
   private terminalHandler: TerminalHandler;
   private documentSyncManager: DocumentSyncManager;
+  private authManager = new AuthManager();
 
   private openSessions = new Map<string, SessionTab>();
   private pendingSessionCreations = new Map<string, Promise<SessionTab>>();
@@ -688,10 +696,11 @@ export class ChatViewProvider
           return tempSessionTab;
         }
 
-        const response = await withTimeout(
-          client.newSession(cwd, getAdditionalDirectories()),
-          60000,
-          `Agent "${agentId}" newSession RPC timed out after 60s`
+        const response = await this.newSessionWithAuth(
+          client,
+          agentId,
+          cwd,
+          tempSessionId
         );
         const sessionId = response.sessionId;
 
@@ -787,6 +796,41 @@ export class ChatViewProvider
 
     this.pendingSessionCreations.set(tempSessionId, createPromise);
     return createPromise;
+  }
+
+  /**
+   * Create a session, intercepting `auth_required` with the interactive
+   * auth flow and retrying once. `tempSessionId` guards against retrying
+   * after the user closed the pending tab while authenticating.
+   */
+  private async newSessionWithAuth(
+    client: ACPClient,
+    agentId: string,
+    cwd: string,
+    tempSessionId: string
+  ): Promise<NewSessionResponse> {
+    const request = () =>
+      withTimeout(
+        client.newSession(cwd, getAdditionalDirectories()),
+        60000,
+        `Agent "${agentId}" newSession RPC timed out after 60s`
+      );
+    try {
+      return await request();
+    } catch (error) {
+      if (
+        !isAuthRequiredError(error) ||
+        !this.openSessions.has(tempSessionId)
+      ) {
+        throw error;
+      }
+      const authenticated = await this.authManager.ensureAuthenticated(
+        agentId,
+        client
+      );
+      if (!authenticated) throw error;
+      return request();
+    }
   }
 
   public async forkSession(sessionId: string): Promise<SessionTab> {
@@ -1429,15 +1473,11 @@ export class ChatViewProvider
     }
 
     try {
-      await withTimeout(
-        client.loadSession({
-          sessionId,
-          cwd,
-          additionalDirectories: getAdditionalDirectories(),
-        }),
-        60000,
-        `Agent "${agentId}" loadSession RPC timed out after 60s`
-      );
+      await this.loadSessionWithAuth(client, agentId, {
+        sessionId,
+        cwd,
+        additionalDirectories: getAdditionalDirectories(),
+      });
       await this.sessionUpdateNotifier.waitForIdle();
       this.flushUserMessageBuffer(sessionId);
 
@@ -1489,6 +1529,38 @@ export class ChatViewProvider
         agentId,
         sessionId,
       });
+    }
+  }
+
+  /**
+   * Load a session, intercepting `auth_required` with the interactive auth
+   * flow and retrying once (e.g. after an agent process restart).
+   */
+  private async loadSessionWithAuth(
+    client: ACPClient,
+    agentId: string,
+    params: {
+      sessionId: string;
+      cwd: string;
+      additionalDirectories?: string[];
+    }
+  ): Promise<LoadSessionResponse> {
+    const request = () =>
+      withTimeout(
+        client.loadSession(params),
+        60000,
+        `Agent "${agentId}" loadSession RPC timed out after 60s`
+      );
+    try {
+      return await request();
+    } catch (error) {
+      if (!isAuthRequiredError(error)) throw error;
+      const authenticated = await this.authManager.ensureAuthenticated(
+        agentId,
+        client
+      );
+      if (!authenticated) throw error;
+      return request();
     }
   }
 
