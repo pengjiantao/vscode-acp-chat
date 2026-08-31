@@ -1529,6 +1529,8 @@ export class ChatViewProvider
         return;
       }
 
+      await this.ensureValidSessionModel(agentId, sessionId);
+
       sessionTab.isLoading = false;
       this.postMessage({
         type: "sessionLoaded",
@@ -2105,6 +2107,43 @@ export class ChatViewProvider
 
     if (pref.modelId) {
       await this.restorePerModelConfigOptions(pref.modelId, agentId, sessionId);
+    }
+  }
+
+  /**
+   * A restored session keeps the model it was created with, which may no longer
+   * be offered by the provider (e.g. the model was removed). Prompting such a
+   * session fails with `ProviderModelNotFoundError`, and the webview dropdown
+   * cannot display it either, so move the session onto a valid model.
+   */
+  public async ensureValidSessionModel(
+    agentId: string,
+    sessionId: string
+  ): Promise<void> {
+    const client = this.agentPool.getExistingClient(agentId);
+    if (!client) return;
+
+    const models = client.getSessionMetadata(sessionId)?.models;
+    if (!models || models.availableModels.length === 0) return;
+
+    if (
+      models.availableModels.some((m) => m.modelId === models.currentModelId)
+    ) {
+      return;
+    }
+
+    const pref = this.getAgentPreferences(agentId);
+    const target =
+      models.availableModels.find((m) => m.modelId === pref.modelId) ??
+      models.availableModels[0];
+
+    try {
+      await client.setModel(target.modelId, sessionId);
+      vscode.window.showInformationMessage(
+        `Model "${models.currentModelId}" is no longer available. Switched this session to "${target.name}".`
+      );
+    } catch (error) {
+      console.error("[Chat] Failed to switch to a valid model:", error);
     }
   }
 

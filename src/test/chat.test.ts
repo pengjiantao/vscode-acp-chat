@@ -460,6 +460,98 @@ suite("ChatViewProvider", () => {
     });
   });
 
+  suite("Restored session model validation", () => {
+    const metadataWithRemovedModel = {
+      modes: null,
+      models: {
+        availableModels: [
+          { modelId: "available-1", name: "Available One" },
+          { modelId: "available-2", name: "Available Two" },
+        ],
+        currentModelId: "removed-model",
+      },
+      commands: null,
+    };
+
+    test("switches the session off a model the provider no longer offers", async () => {
+      class RemovedModelClient extends TestACPClient {
+        getSessionMetadata(_sessionId: string) {
+          return metadataWithRemovedModel;
+        }
+      }
+
+      const client = new RemovedModelClient();
+      const provider = ChatViewProvider.createForTest(
+        mockExtensionUri,
+        client as any,
+        memento as any
+      );
+
+      await (provider as any).ensureValidSessionModel(
+        "test-agent",
+        "test-session"
+      );
+
+      assert.strictEqual(client.lastSetModelId, "available-1");
+      assert.strictEqual(client.getSetModelCallCount(), 1);
+    });
+
+    test("prefers the saved model preference when it is still available", async () => {
+      await memento.update("vscode-acp-chat.agentPreferences.v1", {
+        "test-agent": { modelId: "available-2", starredModels: [] },
+      });
+
+      class RemovedModelClient extends TestACPClient {
+        getSessionMetadata(_sessionId: string) {
+          return metadataWithRemovedModel;
+        }
+      }
+
+      const client = new RemovedModelClient();
+      const provider = ChatViewProvider.createForTest(
+        mockExtensionUri,
+        client as any,
+        memento as any
+      );
+
+      await (provider as any).ensureValidSessionModel(
+        "test-agent",
+        "test-session"
+      );
+
+      assert.strictEqual(client.lastSetModelId, "available-2");
+    });
+
+    test("leaves the session model untouched when it is still available", async () => {
+      class ValidModelClient extends TestACPClient {
+        getSessionMetadata(_sessionId: string) {
+          return {
+            modes: null,
+            models: {
+              availableModels: [{ modelId: "available-1", name: "One" }],
+              currentModelId: "available-1",
+            },
+            commands: null,
+          };
+        }
+      }
+
+      const client = new ValidModelClient();
+      const provider = ChatViewProvider.createForTest(
+        mockExtensionUri,
+        client as any,
+        memento as any
+      );
+
+      await (provider as any).ensureValidSessionModel(
+        "test-agent",
+        "test-session"
+      );
+
+      assert.strictEqual(client.getSetModelCallCount(), 0);
+    });
+  });
+
   suite("Mode/Model Storage on Change", () => {
     test("should persist mode to agent-scoped globalState when changed", async () => {
       const provider = ChatViewProvider.createForTest(

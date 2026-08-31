@@ -114,24 +114,39 @@ export class Dropdown {
     const option = this.options.find(
       (o) => o.id === id && o.type !== "header" && o.type !== "divider"
     );
-    if (!option) return;
+
+    if (!option) {
+      // The id is not part of the option list anymore (e.g. a model that the
+      // provider removed). Display it verbatim instead of silently keeping the
+      // previous selection, so the UI never shows a value the session is not
+      // actually using.
+      this.selectedId = id;
+      this.labelEl.textContent = id;
+      this.updateTitleAttribute();
+      this.markSelected(null);
+      return;
+    }
 
     this.selectedId = id;
     this.labelEl.textContent = option.name;
     this.updateTitleAttribute();
+    this.markSelected(id);
 
+    if (triggerChange && this.onChange) {
+      this.onChange(id);
+    }
+  }
+
+  /** Highlight the option matching `id`, or clear all highlights if `null`. */
+  private markSelected(id: string | null): void {
     const items = this.popover.querySelectorAll(".dropdown-item");
     items.forEach((item) => {
-      if (item.getAttribute("data-id") === id) {
+      if (id !== null && item.getAttribute("data-id") === id) {
         item.classList.add("selected");
       } else {
         item.classList.remove("selected");
       }
     });
-
-    if (triggerChange && this.onChange) {
-      this.onChange(id);
-    }
   }
 
   /** Return the currently selected option id (or `null`). */
