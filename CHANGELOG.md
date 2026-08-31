@@ -2,6 +2,34 @@
 
 All notable changes to this project will be documented in this file. See [standard-version](https://github.com/conventional-changelog/standard-version) for commit guidelines.
 
+## [2.5.0](https://github.com/pengjiantao/vscode-acp-chat/compare/v2.4.0...v2.5.0) (2026-08-31)
+
+### Features
+
+- **acp:** add interactive authenticate flow for auth_required errors ([27aa113](https://github.com/pengjiantao/vscode-acp-chat/commit/27aa11373387e3f184c210fa43bab063a81380af))
+- **acp:** add Qoder and Qoder CN agents ([56d5ee9](https://github.com/pengjiantao/vscode-acp-chat/commit/56d5ee92bb3f1f64f82675010d31e2f81764b397))
+- **acp:** handle compaction session updates ([b64117e](https://github.com/pengjiantao/vscode-acp-chat/commit/b64117e022a6d8590eec6bb0f783d5a29a74a565))
+- **chat:** add installable agent picker and custom agent edit shortcuts ([9462d1c](https://github.com/pengjiantao/vscode-acp-chat/commit/9462d1cd4124ccec9e67994ab0f88ea3af6f9519))
+- **chat:** add per-agent prompt history recall with chip round-trip ([2faef91](https://github.com/pengjiantao/vscode-acp-chat/commit/2faef915684d5156b5f9941bb6ae65f61290d943))
+
+### Bug Fixes
+
+- **acp:** spawn agents with the shell PATH used for detection ([581d28e](https://github.com/pengjiantao/vscode-acp-chat/commit/581d28ebe40f7b4a3e75d0faaded411f3053109b))
+- **acp:** track pending available commands per session to survive history load ([5b996ea](https://github.com/pengjiantao/vscode-acp-chat/commit/5b996ea19a0c35ee96821ed90c832ead1cacecd5))
+- **chat:** auto-switch restored session off unavailable model ([bd6cdef](https://github.com/pengjiantao/vscode-acp-chat/commit/bd6cdef8ce3a227cc79e352e590887c709e411e0))
+- **chat:** disallow forking new sessions without messages ([ae5605b](https://github.com/pengjiantao/vscode-acp-chat/commit/ae5605ba55b8722a7eaa549874e2c16a282acac4))
+- **chat:** fall back to tracked tool kind when auto-approving permissions ([7872760](https://github.com/pengjiantao/vscode-acp-chat/commit/787276079f0d0ef30d3da5377ced574db49b854d))
+- **webview:** isolate session metadata, commands and errors to their own tabs ([191f38d](https://github.com/pengjiantao/vscode-acp-chat/commit/191f38d2879478d79b60caef5c61655036447356))
+- **webview:** recompute container visibility after sessionIdChanged migration ([382c1bc](https://github.com/pengjiantao/vscode-acp-chat/commit/382c1bc218b74e01c68249699288d1158e062922))
+
+### Code Refactoring
+
+- **webview:** make SessionStore the single source via subscriptions ([edce546](https://github.com/pengjiantao/vscode-acp-chat/commit/edce546204c7e949e5582ad0183f078da325cc15))
+- **webview:** move promptHistory request/response handling into input panel ([056ed7d](https://github.com/pengjiantao/vscode-acp-chat/commit/056ed7d6c37bf77ec10cfe4641c4971a60a299f4))
+- **webview:** require agentId and sessionId on host messages ([d1155af](https://github.com/pengjiantao/vscode-acp-chat/commit/d1155af99babd977f0806e46b43459874fc1d4b1))
+- **webview:** store only expanded session data without raw msg caches ([bf49d87](https://github.com/pengjiantao/vscode-acp-chat/commit/bf49d87c542483382015647ba7a9d61fbf0bd4cf))
+- **webview:** type both message bridges as discriminated unions ([a3c228e](https://github.com/pengjiantao/vscode-acp-chat/commit/a3c228e7c6cece38ce1425c7407d30a26129f4bf))
+
 ## [2.4.0](https://github.com/pengjiantao/vscode-acp-chat/compare/v2.3.0...v2.4.0) (2026-08-28)
 
 ### Features
