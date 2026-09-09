@@ -223,6 +223,12 @@ export interface GenericConfigOption {
   name: string;
   category: string | null;
   description?: string | null;
+  /**
+   * Origin ACP option type. `boolean` options are normalized into a
+   * two-option select (`true`/`false`) for dropdown rendering.
+   * Omitted means `"select"` (backwards compat).
+   */
+  optionType?: "select" | "boolean";
   options: Array<{
     value: string;
     name: string;

@@ -1252,6 +1252,69 @@ suite("ACPClient with configOptions format", () => {
     assert.strictEqual(thought!.currentValue, "high");
   });
 
+  test("newSession should surface boolean option as two-option select", async () => {
+    await client.connect();
+    const response = await client.newSession("/test/dir");
+
+    const metadata = client.getSessionMetadata(response.sessionId);
+    assert.ok(metadata);
+    const verbose = metadata.genericConfigOptions.find(
+      (o) => o.id === "verbose"
+    );
+    assert.ok(verbose, "expected verbose in genericConfigOptions");
+    assert.strictEqual(verbose!.optionType, "boolean");
+    assert.strictEqual(verbose!.currentValue, "false");
+    assert.deepStrictEqual(
+      verbose!.options.map((o) => o.value),
+      ["true", "false"]
+    );
+  });
+
+  test("setConfigOption should send boolean wire format for boolean options", async () => {
+    const mockProcess = createMockProcess({
+      enableLoadSession: true,
+      useConfigOptions: true,
+    });
+    const localSpawn: SpawnFunction = () =>
+      mockProcess as unknown as ChildProcess;
+    const localClient = new ACPClient({
+      agentConfig: {
+        id: "mock-agent",
+        name: "Mock Agent",
+        command: "mock",
+        args: [],
+      },
+      spawn: localSpawn,
+      skipAvailabilityCheck: true,
+    });
+
+    try {
+      await localClient.connect();
+      const response = await localClient.newSession("/test/dir");
+
+      await localClient.setConfigOption("verbose", "true", response.sessionId);
+
+      const sent = (mockProcess as any).mockServer.receivedRequests
+        .filter(
+          (r: { method: string }) => r.method === "session/set_config_option"
+        )
+        .pop();
+      assert.ok(sent, "expected session/set_config_option request");
+      assert.strictEqual(sent.params.configId, "verbose");
+      assert.strictEqual(sent.params.type, "boolean");
+      assert.strictEqual(sent.params.value, true);
+
+      const metadata = localClient.getSessionMetadata(response.sessionId);
+      const verbose = metadata?.genericConfigOptions.find(
+        (o) => o.id === "verbose"
+      );
+      assert.ok(verbose);
+      assert.strictEqual(verbose!.currentValue, "true");
+    } finally {
+      localClient.dispose();
+    }
+  });
+
   suite("closeSession", () => {
     test("should throw if not connected", async () => {
       await assert.rejects(
@@ -1450,6 +1513,42 @@ suite("extractConfigOptions", () => {
     const result = extractModelsAndModesFromConfigOptions(configOptions);
     assert.strictEqual(result.models, null);
     assert.strictEqual(result.modes, null);
+  });
+
+  test("converts boolean true into a two-option select", () => {
+    const configOptions: SessionConfigOption[] = [
+      {
+        id: "verbose",
+        name: "Verbose",
+        type: "boolean",
+        currentValue: true,
+      },
+    ];
+    const result = extractConfigOptions(configOptions);
+    assert.strictEqual(result.models, null);
+    assert.strictEqual(result.modes, null);
+    assert.strictEqual(result.generic.length, 1);
+    assert.strictEqual(result.generic[0].id, "verbose");
+    assert.strictEqual(result.generic[0].optionType, "boolean");
+    assert.strictEqual(result.generic[0].currentValue, "true");
+    assert.deepStrictEqual(
+      result.generic[0].options.map((o) => o.value),
+      ["true", "false"]
+    );
+  });
+
+  test("converts boolean false into a two-option select", () => {
+    const configOptions: SessionConfigOption[] = [
+      {
+        id: "verbose",
+        name: "Verbose",
+        type: "boolean",
+        currentValue: false,
+      },
+    ];
+    const result = extractConfigOptions(configOptions);
+    assert.strictEqual(result.generic.length, 1);
+    assert.strictEqual(result.generic[0].currentValue, "false");
   });
 
   suite("MCP server name utilities", () => {

@@ -116,6 +116,12 @@ export interface GenericConfigOption {
   name: string;
   category: string | null;
   description?: string | null;
+  /**
+   * Origin ACP option type. `boolean` options are normalized into a
+   * two-option select (`true`/`false`) so the existing dropdown UI can
+   * render them. Defaults to `"select"` when omitted (backwards compat).
+   */
+  optionType?: "select" | "boolean";
   options: Array<{
     value: string;
     name: string;
@@ -148,6 +154,12 @@ export interface ContextUsageUpdate {
  * the legacy shapes (for backwards compatibility) and also surfaces any
  * other select config options (e.g. `thought_level`) so the UI can render
  * them as extra dropdowns.
+ *
+ * `boolean` options are normalized into a two-option select
+ * (`true`/`false`) so the existing dropdown UI can render them without
+ * dedicated toggle widgets. The origin type is preserved in
+ * {@link GenericConfigOption.optionType} so {@link ACPClient.setConfigOption}
+ * can send back the correct `session/set_config_option` wire format.
  */
 export function extractConfigOptions(
   configOptions: Array<SessionConfigOption> | null | undefined
@@ -165,6 +177,23 @@ export function extractConfigOptions(
   const generic: GenericConfigOption[] = [];
 
   for (const opt of configOptions) {
+    if (opt.type === "boolean") {
+      const currentValue = opt.currentValue === true ? "true" : "false";
+      generic.push({
+        id: opt.id,
+        name: opt.name || opt.id,
+        description: opt.description ?? null,
+        category: opt.category ?? null,
+        optionType: "boolean",
+        options: [
+          { value: "true", name: "On" },
+          { value: "false", name: "Off" },
+        ],
+        currentValue,
+      });
+      continue;
+    }
+
     if (opt.type !== "select") continue;
 
     if (opt.id === "model") {
@@ -202,6 +231,7 @@ export function extractConfigOptions(
       name: opt.name || opt.id,
       description: opt.description ?? null,
       category: opt.category ?? null,
+      optionType: "select",
       options: flatOptions.map((o) => ({
         value: o.value,
         name: o.name || o.value,
@@ -949,6 +979,11 @@ export class ACPClient {
             // this is set (UNSTABLE capability).
             session: {
               compaction: {},
+              // Spec-compliant agents only include `type: "boolean"` entries
+              // in `configOptions` when this is set.
+              configOptions: {
+                boolean: {},
+              },
             },
             // Spec-compliant agents only advertise terminal-type auth
             // methods when this is set; AuthManager runs the agent's own
@@ -1549,21 +1584,30 @@ export class ACPClient {
   /** Set an arbitrary session config option and refresh cached metadata. */
   async setConfigOption(
     configId: string,
-    value: string,
+    value: string | boolean,
     sessionId: string
   ): Promise<void> {
     if (!this.agentCtx) {
       throw new Error("Not connected");
     }
 
-    const response = await this.agentCtx.request(
-      acp.methods.agent.session.setConfigOption,
-      {
-        sessionId,
-        configId,
-        value,
-      }
-    );
+    const cached = this.getSessionMetadata(
+      sessionId
+    )?.genericConfigOptions.find((o) => o.id === configId);
+    const isBooleanOption =
+      cached?.optionType === "boolean" || typeof value === "boolean";
+    const response = isBooleanOption
+      ? await this.agentCtx.request(acp.methods.agent.session.setConfigOption, {
+          sessionId,
+          configId,
+          type: "boolean",
+          value: value === true || value === "true",
+        })
+      : await this.agentCtx.request(acp.methods.agent.session.setConfigOption, {
+          sessionId,
+          configId,
+          value: value as string,
+        });
     if (response.configOptions) {
       this.updateSessionMetadataFromConfigOptions(
         response.configOptions,

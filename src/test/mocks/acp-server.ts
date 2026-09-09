@@ -235,6 +235,12 @@ export class MockACPServer {
           { value: "high", name: "High" },
         ],
       },
+      {
+        id: "verbose",
+        name: "Verbose",
+        type: "boolean",
+        currentValue: false,
+      },
     ];
   }
 
@@ -661,12 +667,18 @@ export class MockACPServer {
     params?: Record<string, unknown>
   ): void {
     const configId = params?.configId as string | undefined;
-    const value = params?.value as string | undefined;
+    const rawValue = params?.value as unknown;
 
-    if (!configId || value === undefined) {
+    if (!configId || rawValue === undefined) {
       this.sendError(id, -32602, "Missing configId or value");
       return;
     }
+
+    const isBooleanRequest =
+      (params?.type as string | undefined) === "boolean" ||
+      typeof rawValue === "boolean";
+    const boolValue = rawValue === true || rawValue === "true";
+    const strValue = String(rawValue);
 
     // Return configOptions with the updated value
     const response: acp.SetSessionConfigOptionResponse = {
@@ -677,7 +689,9 @@ export class MockACPServer {
           category: "model",
           type: "select",
           currentValue:
-            configId === "model" ? value : "anthropic/claude-3-sonnet",
+            configId === "model" && !isBooleanRequest
+              ? strValue
+              : "anthropic/claude-3-sonnet",
           options: [
             {
               value: "anthropic/claude-3-sonnet",
@@ -694,7 +708,8 @@ export class MockACPServer {
           name: "Session Mode",
           category: "mode",
           type: "select",
-          currentValue: configId === "mode" ? value : "code",
+          currentValue:
+            configId === "mode" && !isBooleanRequest ? strValue : "code",
           options: [
             { value: "code", name: "Code" },
             { value: "architect", name: "Architect" },
@@ -705,13 +720,23 @@ export class MockACPServer {
           name: "Thought Level",
           category: "thought_level",
           type: "select",
-          currentValue: configId === "thought_level" ? value : "medium",
+          currentValue:
+            configId === "thought_level" && !isBooleanRequest
+              ? strValue
+              : "medium",
           options: [
             { value: "off", name: "Off" },
             { value: "low", name: "Low" },
             { value: "medium", name: "Medium" },
             { value: "high", name: "High" },
           ],
+        },
+        {
+          id: "verbose",
+          name: "Verbose",
+          type: "boolean",
+          currentValue:
+            configId === "verbose" && isBooleanRequest ? boolValue : false,
         },
       ],
     };
