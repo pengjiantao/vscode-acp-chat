@@ -5,6 +5,7 @@ out
 .vscode-test
 .beads/
 .zcode/
+.workbuddy/
 coverage/
 test-results/
 playwright-report/
