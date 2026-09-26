@@ -1459,7 +1459,7 @@ suite("ChatViewProvider", () => {
       assert.strictEqual(complete.terminalOutput, "hello\n");
     });
 
-    test("falls back to key:value format when no known output fields match", async () => {
+    test("formats rawOutput as JSON when no known output fields match", async () => {
       const provider = ChatViewProvider.createForTest(
         mockExtensionUri,
         acpClient as any,
@@ -1482,7 +1482,10 @@ suite("ChatViewProvider", () => {
           },
           rawOutput: {
             exit_code: 0,
-            signal: null,
+            metadata: {
+              runner: "opencode",
+              details: { retries: 1 },
+            },
           },
         },
       });
@@ -1490,7 +1493,10 @@ suite("ChatViewProvider", () => {
       const complete = messages.find((m) => m.type === "toolCallComplete");
       assert.ok(complete, "command should complete");
       assert.strictEqual(complete.toolCallId, "command-kv-fallback");
-      assert.strictEqual(complete.terminalOutput, "exit_code: 0\nsignal: null");
+      assert.strictEqual(
+        complete.terminalOutput,
+        '{\n  "exit_code": 0,\n  "metadata": {\n    "runner": "opencode",\n    "details": {\n      "retries": 1\n    }\n  }\n}'
+      );
     });
 
     test("uses codex formatted_output as terminal output", async () => {

@@ -1867,9 +1867,7 @@ export class ChatViewProvider
       if (typeof obj.output === "string") {
         return obj.output;
       }
-      return Object.entries(obj)
-        .map(([k, v]) => `${k}: ${v}`)
-        .join("\n");
+      return JSON.stringify(obj, null, 2);
     }
     return undefined;
   }
