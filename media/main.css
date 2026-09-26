@@ -2941,11 +2941,17 @@ kbd {
 }
 
 .diff-stat-added {
-  color: var(--vscode-gitDecoration-addedResourceForeground);
+  color: var(
+    --vscode-gitDecoration-addedResourceForeground,
+    var(--acp-hljs-name, #73c991)
+  );
 }
 
 .diff-stat-removed {
-  color: var(--vscode-gitDecoration-deletedResourceForeground);
+  color: var(
+    --vscode-gitDecoration-deletedResourceForeground,
+    var(--acp-hljs-deletion-foreground, #f48771)
+  );
 }
 
 .diff-summary-actions {
