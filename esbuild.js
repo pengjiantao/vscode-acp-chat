@@ -1,4 +1,6 @@
 const esbuild = require("esbuild");
+const fs = require("fs/promises");
+const path = require("path");
 
 const production = process.argv.includes("--production");
 const watch = process.argv.includes("--watch");
@@ -14,10 +16,43 @@ const esbuildProblemMatcherPlugin = {
         console.error(`✘ [ERROR] ${text}`);
         if (location == null) return;
         console.error(
-          `    ${location.file}:${location.line}:${location.column}:`,
+          `    ${location.file}:${location.line}:${location.column}:`
         );
       });
       console.log("[watch] build finished");
+    });
+  },
+};
+
+const notifierAssetsPlugin = {
+  name: "notifier-assets",
+  setup(build) {
+    let assetsCopied = false;
+    build.onEnd(async (result) => {
+      if (result.errors.length > 0 || assetsCopied) return;
+      const notifierRoot = path.dirname(
+        require.resolve("node-notifier/package.json")
+      );
+      const target = path.join(__dirname, "dist", "notifier");
+      // Remove helpers left by older builds before copying the supported backends.
+      await fs.rm(target, { recursive: true, force: true });
+      await fs.mkdir(target, { recursive: true });
+      for (const asset of [
+        "snoreToast",
+        "mac.noindex",
+        "terminal-notifier-LICENSE",
+      ]) {
+        await fs.cp(
+          path.join(notifierRoot, "vendor", asset),
+          path.join(target, asset),
+          { recursive: true }
+        );
+      }
+      await fs.copyFile(
+        path.join(notifierRoot, "LICENSE"),
+        path.join(target, "LICENSE")
+      );
+      assetsCopied = true;
     });
   },
 };
@@ -34,7 +69,7 @@ async function main() {
     outfile: "dist/extension.js",
     external: ["vscode"],
     logLevel: "warning",
-    plugins: [esbuildProblemMatcherPlugin],
+    plugins: [esbuildProblemMatcherPlugin, notifierAssetsPlugin],
   });
 
   const webviewCtx = await esbuild.context({

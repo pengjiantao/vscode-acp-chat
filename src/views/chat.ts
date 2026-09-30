@@ -31,6 +31,8 @@ import { PromptHistoryStore } from "./prompt-history-store";
 import { extractMentions } from "../utils/mention-serializer";
 import { AsyncSerialQueue, AsyncSerialProcessor } from "../utils/async-queue";
 import { withTimeout } from "../utils/async";
+import { DesktopNotificationHandler } from "../notifications/handler";
+import type { DesktopNotificationSpec } from "../notifications/spec";
 import {
   type SessionNotification,
   type RequestPermissionRequest,
@@ -241,19 +243,33 @@ export class ChatViewProvider
 
   /**
    * Test-only factory to construct a ChatViewProvider with a single mocked ACPClient or AgentPool.
+   * Defaults to a no-op notification spec to avoid reading settings or launching native helpers.
    */
   public static createForTest(
     extensionUri: vscode.Uri,
     clientOrPool: ACPClient | AgentPool,
-    globalState: vscode.Memento
+    globalState: vscode.Memento,
+    desktopNotifications: DesktopNotificationSpec = {
+      execute: async () => ({ success: true, data: "skipped" }),
+    }
   ): ChatViewProvider {
     if (clientOrPool instanceof AgentPool) {
-      return new ChatViewProvider(extensionUri, clientOrPool, globalState);
+      return new ChatViewProvider(
+        extensionUri,
+        clientOrPool,
+        globalState,
+        desktopNotifications
+      );
     }
     const pool = new AgentPool({
       clientFactory: () => clientOrPool,
     });
-    const provider = new ChatViewProvider(extensionUri, pool, globalState);
+    const provider = new ChatViewProvider(
+      extensionUri,
+      pool,
+      globalState,
+      desktopNotifications
+    );
     // The test suite never registers real sessions, so seed the pool with the
     // active agent's client up-front. Without it, helpers that lookup clients
     // via getExistingClient (metadata reads, mode/model changes) would no-op,
@@ -266,7 +282,10 @@ export class ChatViewProvider
   constructor(
     private readonly extensionUri: vscode.Uri,
     agentPool: AgentPool,
-    globalState: vscode.Memento
+    globalState: vscode.Memento,
+    private readonly desktopNotifications: DesktopNotificationSpec = new DesktopNotificationHandler(
+      extensionUri.fsPath
+    )
   ) {
     this.globalState = globalState;
     this.promptHistory = new PromptHistoryStore(globalState);
@@ -509,11 +528,11 @@ export class ChatViewProvider
           if (!message.sessionId || !message.agentId) break;
           this.dismissPendingPermissions(message.sessionId);
           this.dismissPendingElicitations(message.sessionId);
+          this.generatingSessions.delete(message.sessionId);
           await this.agentPool.cancelSession(
             message.agentId,
             message.sessionId
           );
-          this.generatingSessions.delete(message.sessionId);
           this.postMessage({
             type: "streamEnd",
             stopReason: "cancelled",
@@ -1108,9 +1127,9 @@ export class ChatViewProvider
     const closingTab = this.openSessions.get(sessionId);
     const closingAgentId = closingTab?.agentId ?? agentId;
 
-    if (this.generatingSessions.has(sessionId)) {
+    // Suppress late response notifications while the cancellation RPC is pending.
+    if (this.generatingSessions.delete(sessionId)) {
       await this.agentPool.cancelSession(agentId, sessionId);
-      this.generatingSessions.delete(sessionId);
     }
 
     // The agent-side close/cancel is best-effort: if the agent's client is no
@@ -1318,9 +1337,8 @@ export class ChatViewProvider
     sessionId: string
   ): Promise<void> {
     // 1. Cancel if the session is currently running
-    if (this.generatingSessions.has(sessionId)) {
+    if (this.generatingSessions.delete(sessionId)) {
       await this.agentPool.cancelSession(agentId, sessionId);
-      this.generatingSessions.delete(sessionId);
     }
 
     // 2. Delete session on the agent side (if supported)
@@ -2006,6 +2024,13 @@ export class ChatViewProvider
         sessionId: resolvedSessionId,
         stopReason: response.stopReason,
       });
+      if (
+        response.stopReason !== "cancelled" &&
+        this.generatingSessions.has(resolvedSessionId) &&
+        this.openSessions.has(resolvedSessionId)
+      ) {
+        this.notifyDesktop("Response finished", agentId, resolvedSessionId);
+      }
     } catch (error) {
       console.error("[Chat] Error in handleUserMessage:", error);
       const errorMessage =
@@ -2023,6 +2048,12 @@ export class ChatViewProvider
         sessionId: resolvedSessionId,
         stopReason: "error",
       });
+      if (
+        this.generatingSessions.has(resolvedSessionId) &&
+        this.openSessions.has(resolvedSessionId)
+      ) {
+        this.notifyDesktop("Response failed", agentId, resolvedSessionId);
+      }
     } finally {
       this.generatingSessions.delete(resolvedSessionId);
     }
@@ -2045,6 +2076,36 @@ export class ChatViewProvider
       commands: metadata?.commands || null,
       starredModels,
     });
+  }
+
+  private notifyDesktop(
+    event:
+      | "Response finished"
+      | "Response failed"
+      | "Approval required"
+      | "Input required",
+    agentId: string,
+    sessionId?: string
+  ): void {
+    const tab = sessionId ? this.openSessions.get(sessionId) : undefined;
+    const session = tab?.agentId === agentId ? tab : undefined;
+    const agentName = session?.agentName || getAgent(agentId)?.name || agentId;
+    void this.desktopNotifications
+      .execute({
+        title: `VSCode ACP Chat: ${event}`,
+        message: session ? `${agentName} — ${session.title}` : agentName,
+      })
+      .then((result) => {
+        if (!result.success) {
+          console.warn(
+            "[Chat] Desktop notification failed:",
+            result.error.message
+          );
+        }
+      })
+      .catch((error: unknown) => {
+        console.warn("[Chat] Desktop notification failed:", error);
+      });
   }
 
   public sendContextUsage(agentId: string, sessionId: string): void {
@@ -2363,6 +2424,7 @@ export class ChatViewProvider
         params,
         resolver: resolve,
       });
+      this.notifyDesktop("Approval required", agentId, params.sessionId);
 
       this.postMessage({
         type: "permissionRequest",
@@ -2409,6 +2471,7 @@ export class ChatViewProvider
         params,
         resolver: resolve,
       });
+      this.notifyDesktop("Input required", agentId, requestSessionId);
 
       this.postMessage({
         type: "elicitationRequest",

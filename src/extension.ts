@@ -2,6 +2,7 @@ import * as vscode from "vscode";
 import { AgentPool } from "./acp/agent-pool";
 import { ChatViewProvider } from "./views/chat";
 import { getAgentsWithStatus } from "./acp/agents";
+import { DesktopNotificationHandler } from "./notifications/handler";
 
 /** VSCode ACP agent pool managing multiple agent connections. */
 let agentPool: AgentPool | undefined;
@@ -26,10 +27,32 @@ export function activate(context: vscode.ExtensionContext) {
 
   // Initialize AgentPool and ChatViewProvider
   agentPool = new AgentPool();
+  const desktopNotifications = new DesktopNotificationHandler(
+    context.extensionUri.fsPath
+  );
   chatProvider = new ChatViewProvider(
     context.extensionUri,
     agentPool,
-    context.globalState
+    context.globalState,
+    desktopNotifications
+  );
+
+  context.subscriptions.push(
+    vscode.commands.registerCommand(
+      "vscode-acp-chat.testDesktopNotification",
+      async () => {
+        const result = await desktopNotifications.execute({
+          title: "VSCode ACP Chat",
+          message: "Desktop notifications are working.",
+          force: true,
+        });
+        if (!result.success) {
+          vscode.window.showWarningMessage(
+            `Could not send desktop notification: ${result.error.message}`
+          );
+        }
+      }
+    )
   );
 
   // Create and show status bar item

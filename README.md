@@ -18,6 +18,7 @@
 - **Tool Visibility** — See what commands the AI runs with expandable input/output and file diffs.
 - **Rich Markdown** — Full support for code blocks, syntax highlighting, and formatted responses.
 - **Streaming Responses** — Watch the AI think and work in real-time.
+- **Desktop Notifications** — Optional native notifications on Windows, macOS, and Linux when an agent finishes, fails, or needs your attention.
 - **Session Management** — Load and resume previous conversations with full history restoration.
 - **Terminal Integration** — View terminal output with full ANSI color support.
 - **MCP Server Configuration** — Connect to MCP servers via `stdio`, `http`, or `sse` transports. Configurations are loaded from:
@@ -91,6 +92,18 @@ The extension automatically detects installed agents by checking your system's `
 | `vscode-acp-chat.maxSessionsPerAgent`        | `number`   | `300`   | Maximum number of persisted sessions to keep per agent (keeps the newest).                                                                                                                                          |
 | `vscode-acp-chat.autoApprovePermissionKinds` | `string[]` | `[]`    | Tool kinds (`read`, `edit`, `delete`, `move`, `search`, `execute`, `think`, `fetch`, `switch_mode`, `other`) that are automatically approved without a permission dialog. An empty array asks for every permission. |
 
+### Desktop Notifications
+
+Enable `vscode-acp-chat.desktopNotifications.enabled` in your user settings to receive native desktop notifications. It is disabled by default. Notifications identify the agent and conversation when a response finishes or fails, or the agent requests approval or additional input. Cancelled responses and automatically approved tool calls do not send notifications.
+
+By default, notifications appear only while the VS Code window is unfocused. Set `vscode-acp-chat.desktopNotifications.onlyWhenUnfocused` to `false` to receive them while using VS Code too. Both settings take effect immediately.
+
+Run **ACP: Test Desktop Notification** from the Command Palette to check delivery. This command sends a notification even when notifications are disabled or VS Code is focused. Notification errors do not interrupt chat; the test command reports delivery errors, and automatic notification errors are logged in the extension host.
+
+- **Windows:** The notification helper is included in the extension. Windows ARM64 uses the x86 helper through Windows x86 emulation because node-notifier does not include a native ARM64 helper. Allow its notifications in Windows notification settings.
+- **macOS:** The notification helper is included in the extension. The bundled helper is an Intel executable, so Apple Silicon Macs need Rosetta 2. Allow notifications for the helper in macOS notification settings.
+- **Linux:** Install `notify-send` (for example, `libnotify-bin` on Debian/Ubuntu or `libnotify` on Arch Linux) and use a desktop session with a notification service.
+
 ### Custom Agents
 
 You can add custom agents via VS Code settings:
@@ -131,6 +144,8 @@ You can add custom agents via VS Code settings:
 > Custom agents with the same `id` as a built-in agent will **replace** the built-in configuration.
 
 ## 👨‍💻 Development
+
+The `node-notifier` dependency has a scoped `uuid` override to use the patched CommonJS-compatible 11.x release. Its Windows backend only uses `uuid.v4()` for notification pipe names.
 
 ```bash
 # Install dependencies
