@@ -1,25 +1,40 @@
+# Tooling / repo metadata — never shipped
 .vscode/**
 .vscode-test/**
+.vscode-test.mjs
 .github/**
+.husky/**
+.agents/**
+.claude/**
+.mimocode/**
+.workbuddy/**
 screenshots/**
+
+# Sources & build inputs — only dist/ ships (see AGENTS.md)
 src/**
 out/**
 node_modules/**
 .git/**
 .gitignore
+tsconfig.json
+esbuild.js
+
+# Dev-only config, not needed at runtime
+commitlint.config.js
+eslint.config.mjs
+renovate.json
+opencode.jsonc
+package-lock.json
+.versionrc
+
+# Docs — keep README + CHANGELOG
 *.md
 !README.md
 !CHANGELOG.md
-tsconfig.json
-esbuild.js
-.vscode-test.mjs
-**/*.map
+
+# TypeScript sources and source maps.
+# Do NOT add `!dist/**` here: nothing excludes dist/ in the first place
+# (it is included by default), and a trailing `!dist/**` would re-include
+# the source maps that `**/*.map` just removed.
 **/*.ts
-!dist/**
-opencode.jsonc
-package-lock.json
-.mimocode/
-.versionrc
-.agents/
-.claude/
-.husky/
+**/*.map
