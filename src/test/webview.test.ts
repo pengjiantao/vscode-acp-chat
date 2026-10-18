@@ -1299,6 +1299,135 @@ suite("Webview", () => {
         );
         assert.ok(!popup().classList.contains("visible"), "popup closed");
       });
+
+      test("delayed promptHistory response does not overwrite locally sent prompts", () => {
+        establishSession(controller);
+        // User sends a message while getPromptHistory was in-flight
+        elements.inputEl.appendChild(
+          document.createTextNode("locally sent prompt")
+        );
+        controller.inputPanel.send();
+
+        // Host delayed response arrives with older history
+        controller.handleMessage({
+          type: "promptHistory",
+          agentId: "test-agent",
+          entries: [
+            { ts: 10, segments: [{ kind: "text", text: "remote prompt 1" }] },
+            { ts: 20, segments: [{ kind: "text", text: "remote prompt 2" }] },
+          ],
+        } as never);
+
+        pressKey("ArrowUp");
+        const items = popup().querySelectorAll(".history-item");
+        assert.strictEqual(
+          items.length,
+          3,
+          "both remote and locally sent prompts should be present"
+        );
+        assert.strictEqual(
+          items[0]!.getAttribute("title"),
+          "locally sent prompt",
+          "locally sent prompt should be the newest entry"
+        );
+      });
+
+      test("promptHistory response does not duplicate entries with clamped timestamps", () => {
+        establishSession(controller);
+        // User sends a message which has local timestamp Date.now()
+        elements.inputEl.appendChild(document.createTextNode("clamped prompt"));
+        controller.inputPanel.send();
+
+        // Host response arrives with the same prompt whose timestamp was clamped to a future/monotonic value
+        controller.handleMessage({
+          type: "promptHistory",
+          agentId: "test-agent",
+          entries: [
+            {
+              ts: Date.now() + 10000,
+              segments: [{ kind: "text", text: "clamped prompt" }],
+            },
+          ],
+        } as never);
+
+        pressKey("ArrowUp");
+        const items = popup().querySelectorAll(".history-item");
+        assert.strictEqual(
+          items.length,
+          1,
+          "should not duplicate the prompt when host adjusted its timestamp"
+        );
+        assert.strictEqual(items[0]!.getAttribute("title"), "clamped prompt");
+      });
+
+      test("older prompt with identical segments does not swallow newly sent prompt", () => {
+        establishSession(controller);
+        const now = Date.now();
+        // User sends a message that happens to be identical to an older prompt
+        elements.inputEl.appendChild(
+          document.createTextNode("repeated prompt")
+        );
+        controller.inputPanel.send();
+
+        // Host returns older history containing the identical prompt from the past (ts < now)
+        controller.handleMessage({
+          type: "promptHistory",
+          agentId: "test-agent",
+          entries: [
+            {
+              ts: now - 3600000,
+              segments: [{ kind: "text", text: "repeated prompt" }],
+            },
+          ],
+        } as never);
+
+        pressKey("ArrowUp");
+        const items = popup().querySelectorAll(".history-item");
+        assert.strictEqual(
+          items.length,
+          2,
+          "both the older prompt and the just-sent prompt must be present"
+        );
+        assert.strictEqual(
+          items[0]!.getAttribute("title"),
+          "repeated prompt",
+          "top entry should be the newly sent prompt"
+        );
+      });
+
+      test("handles prompts with large image dataUrls efficiently", () => {
+        establishSession(controller);
+        const largeDataUrl = `data:image/png;base64,${"A".repeat(500 * 1024)}`;
+        const mention = {
+          name: "large.png",
+          type: "image" as const,
+          dataUrl: largeDataUrl,
+        };
+        elements.inputEl.appendChild(
+          controller.chipRenderer.renderMentionChip(mention, false)
+        );
+        controller.inputPanel.send();
+
+        controller.handleMessage({
+          type: "promptHistory",
+          agentId: "test-agent",
+          entries: [
+            {
+              ts: Date.now() + 1000,
+              segments: [
+                {
+                  kind: "mention",
+                  mention,
+                },
+              ],
+            },
+          ],
+        } as never);
+
+        pressKey("ArrowUp");
+        const items = popup().querySelectorAll(".history-item");
+        assert.strictEqual(items.length, 1);
+      });
     });
 
     suite("addMessage", () => {

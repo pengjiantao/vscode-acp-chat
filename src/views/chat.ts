@@ -27,7 +27,10 @@ import {
   type SessionInfo,
 } from "../acp/session-manager";
 import { DocumentSyncManager } from "../acp/document-sync";
-import { PromptHistoryStore } from "./prompt-history-store";
+import {
+  InMemoryPromptHistoryStore,
+  type PromptHistory,
+} from "./prompt-history-store";
 import { extractMentions } from "../utils/mention-serializer";
 import { AsyncSerialQueue, AsyncSerialProcessor } from "../utils/async-queue";
 import { withTimeout } from "../utils/async";
@@ -193,7 +196,6 @@ export class ChatViewProvider
   private globalState: vscode.Memento;
   private agentPool: AgentPool;
   private sessionManager: LocalSessionManager;
-  private promptHistory: PromptHistoryStore;
   private diffManager: DiffManager;
   private fileHandler: FileHandler;
   private terminalHandler: TerminalHandler;
@@ -258,6 +260,7 @@ export class ChatViewProvider
         extensionUri,
         clientOrPool,
         globalState,
+        new InMemoryPromptHistoryStore(),
         desktopNotifications
       );
     }
@@ -268,6 +271,7 @@ export class ChatViewProvider
       extensionUri,
       pool,
       globalState,
+      new InMemoryPromptHistoryStore(),
       desktopNotifications
     );
     // The test suite never registers real sessions, so seed the pool with the
@@ -283,12 +287,12 @@ export class ChatViewProvider
     private readonly extensionUri: vscode.Uri,
     agentPool: AgentPool,
     globalState: vscode.Memento,
+    private readonly promptHistory: PromptHistory,
     private readonly desktopNotifications: DesktopNotificationSpec = new DesktopNotificationHandler(
       extensionUri.fsPath
     )
   ) {
     this.globalState = globalState;
-    this.promptHistory = new PromptHistoryStore(globalState);
     this.diffManager = new DiffManager();
     this.fileHandler = new FileHandler(this.diffManager);
     this.terminalHandler = new TerminalHandler();
@@ -500,7 +504,11 @@ export class ChatViewProvider
           ) {
             if (!message.sessionId || !message.agentId) break;
             if (message.history) {
-              this.promptHistory.add(message.agentId, message.history);
+              void this.promptHistory
+                .add(message.agentId, message.history)
+                .catch((error: unknown) =>
+                  console.warn("[PromptHistoryStore] Persist failed:", error)
+                );
             }
             await this.handleUserMessage(
               message.agentId,
@@ -515,11 +523,15 @@ export class ChatViewProvider
 
         case "getPromptHistory": {
           if (message.agentId) {
-            this.postMessage({
-              type: "promptHistory",
-              agentId: message.agentId,
-              entries: this.promptHistory.get(message.agentId),
-            });
+            try {
+              this.postMessage({
+                type: "promptHistory",
+                agentId: message.agentId,
+                entries: await this.promptHistory.get(message.agentId),
+              });
+            } catch (error) {
+              console.warn("[PromptHistoryStore] Read failed:", error);
+            }
           }
           break;
         }

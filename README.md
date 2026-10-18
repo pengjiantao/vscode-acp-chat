@@ -55,6 +55,14 @@ You need at least one ACP-compatible agent installed and available in your `$PAT
    - Select text in the terminal → Right-click → **Send to ACP**.
 4. **Inspect Tools**: Click on tool icons (✓, ✗, ⋯) to view command inputs and execution results.
 
+### Prompt History Storage
+
+Press ArrowUp at the start of the input to recall recent prompts. The active history keeps the last 50 inputs per agent, including image attachments and mentions, under the extension's global storage directory in `prompt-history/`. Each prompt has its own immutable file, so sending text does not rewrite older images. Include this directory when backing up prompt history.
+
+Migration starts in the background after the chat view and commands are registered. Existing global-state history and earlier JSON snapshots are merged by content, preserving distinct prompts from older windows. Global-state keys are removed only after the records are safely written, and are retained if an in-process update changes them during migration (cross-window writes from older extension instances remain subject to VS Code's asynchronous global-state sync latency). Earlier JSON snapshots remain as backups; unchanged snapshots are not imported again.
+
+Unreadable files are preserved with a `.corrupt-...` suffix and new prompts continue to be recorded. Normal window reload and extension shutdown wait for pending writes. Keeping large image data outside VS Code's global state prevents ordinary model and configuration changes from repeatedly serializing the entire history and freezing the workbench.
+
 ## 🛠️ Configuration
 
 The extension automatically detects installed agents by checking your system's `$PATH` for the following commands:
