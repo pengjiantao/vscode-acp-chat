@@ -34,6 +34,11 @@ export class Dropdown {
   private isOpen = false;
   private customTitle: string | null = null;
   private cachedDescPopoverEl?: HTMLElement;
+  private readonly onDocumentClick = (e: Event): void => {
+    if (this.isOpen && !this.element.contains(e.target as Node)) {
+      this.close();
+    }
+  };
 
   constructor(
     element: HTMLElement,
@@ -51,11 +56,7 @@ export class Dropdown {
     });
 
     // Close the popover when clicking outside the dropdown.
-    this.element.ownerDocument.addEventListener("click", (e) => {
-      if (this.isOpen && !this.element.contains(e.target as Node)) {
-        this.close();
-      }
-    });
+    this.element.ownerDocument.addEventListener("click", this.onDocumentClick);
 
     // Prevent clicks inside the popover from bubbling to the document handler.
     this.popover.addEventListener("click", (e) => e.stopPropagation());
@@ -99,8 +100,23 @@ export class Dropdown {
    * Replace all options and optionally pre-select one.
    */
   setOptions(options: DropdownOption[], selectedId?: string): void {
-    this.options = options;
-    this.renderOptions();
+    const unchanged =
+      this.options.length === options.length &&
+      this.options.every((previous, index) => {
+        const next = options[index];
+        return (
+          previous.id === next.id &&
+          previous.name === next.name &&
+          previous.description === next.description &&
+          previous.type === next.type &&
+          previous.isStarred === next.isStarred &&
+          previous.canStar === next.canStar
+        );
+      });
+    if (!unchanged) {
+      this.options = options;
+      this.renderOptions();
+    }
     if (selectedId !== undefined) {
       this.select(selectedId, false);
     }
@@ -184,6 +200,15 @@ export class Dropdown {
     // Restore acp-title on the root wrapper
     this.updateTitleAttribute();
     this.hideItemDescPopover();
+  }
+
+  /** Release the document listener when a dynamic dropdown is removed. */
+  dispose(): void {
+    if (this.isOpen) this.close();
+    this.element.ownerDocument.removeEventListener(
+      "click",
+      this.onDocumentClick
+    );
   }
 
   /**
