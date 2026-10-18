@@ -50,6 +50,7 @@ export class SessionToolbarComponent {
   private modeDropdown?: Dropdown;
   private modelDropdown?: Dropdown;
   private configOptionDropdowns = new Map<string, Dropdown>();
+  private metadata?: SessionMetadataState;
 
   constructor(
     private ctx: WebviewContext,
@@ -76,16 +77,11 @@ export class SessionToolbarComponent {
       sessionId === ctx.sessionStore.getActiveSessionId();
 
     ctx.sessionStore.watchActive(() => this.restoreFromSession());
-    for (const field of [
-      "modes",
-      "models",
-      "genericConfigOptions",
-      "starredModels",
-    ] as const) {
-      ctx.sessionStore.watch(field, (sessionId) => {
-        if (isActiveSession(sessionId)) this.restoreFromSession();
-      });
-    }
+    // A metadata message commits several fields. Render once after the whole
+    // record is committed so each picker sees a consistent snapshot.
+    ctx.sessionStore.watchSession((sessionId) => {
+      if (isActiveSession(sessionId)) this.restoreMetadata();
+    });
     ctx.sessionStore.watch("contextUsage", (sessionId, usage) => {
       if (!isActiveSession(sessionId)) return;
       this.updateContextUsage(usage ?? { used: null, size: null, cost: null });
@@ -98,17 +94,22 @@ export class SessionToolbarComponent {
 
   /** Re-render the option strip from the active session's store record. */
   private restoreFromSession(): void {
+    this.restoreMetadata();
     const session = this.ctx.sessionStore.getActiveSession();
-    this.updateMetadata({
-      modes: session?.modes ?? null,
-      models: session?.models ?? null,
-      genericConfigOptions: session?.genericConfigOptions ?? [],
-      starredModels: session?.starredModels ?? [],
-    });
     // Fresh sessions have no usage yet, which resets the ring.
     this.updateContextUsage(
       session?.contextUsage ?? { used: null, size: null, cost: null }
     );
+  }
+
+  private restoreMetadata(): void {
+    const session = this.ctx.sessionStore.getActiveSession();
+    this.updateMetadata({
+      modes: session?.modes ?? null,
+      models: session?.models ?? null,
+      genericConfigOptions: session?.genericConfigOptions,
+      starredModels: session?.starredModels,
+    });
   }
 
   // -------------------------------------------------------------------
@@ -116,53 +117,61 @@ export class SessionToolbarComponent {
   // -------------------------------------------------------------------
 
   updateMetadata(metadata: SessionMetadataState): void {
+    const previous = this.metadata;
+    this.metadata = metadata;
+    if (!previous || previous.modes !== metadata.modes) {
+      this.updateModes(metadata.modes);
+    }
+    if (
+      !previous ||
+      previous.models !== metadata.models ||
+      previous.starredModels !== metadata.starredModels
+    ) {
+      this.updateModels(metadata.models, metadata.starredModels ?? []);
+    }
+    if (
+      !previous ||
+      previous.genericConfigOptions !== metadata.genericConfigOptions
+    ) {
+      this.renderGenericConfigOptions(metadata.genericConfigOptions ?? []);
+    }
+  }
+
+  private updateModes(modes: SessionMetadataState["modes"]): void {
     const hasModes =
-      metadata.modes &&
-      metadata.modes.availableModes &&
-      metadata.modes.availableModes.length > 0;
-    const hasModels =
-      metadata.models &&
-      metadata.models.availableModels &&
-      metadata.models.availableModels.length > 0;
+      modes && modes.availableModes && modes.availableModes.length > 0;
 
-    const starredModels = new Set(metadata.starredModels ?? []);
-
-    if (hasModes && metadata.modes) {
+    if (hasModes && modes) {
       this.elements.modeDropdown.style.display = "flex";
       this.modeDropdown?.setCustomTitle(
-        buildCustomTitle(
-          metadata.modes.name,
-          metadata.modes.description,
-          "Mode"
-        )
+        buildCustomTitle(modes.name, modes.description, "Mode")
       );
       this.modeDropdown?.setOptions(
-        metadata.modes.availableModes.map((mode) => ({
+        modes.availableModes.map((mode) => ({
           id: mode.id,
           name: mode.name || mode.id,
           description: mode.description ?? null,
         })),
-        metadata.modes.currentModeId
+        modes.currentModeId
       );
     } else {
       this.elements.modeDropdown.style.display = "none";
     }
+  }
 
-    if (hasModels && metadata.models) {
+  private updateModels(
+    models: SessionModelState | null,
+    starredModels: string[]
+  ): void {
+    if (models && models.availableModels.length > 0) {
       this.elements.modelDropdown.style.display = "flex";
       this.modelDropdown?.setCustomTitle(
-        buildCustomTitle(
-          metadata.models.name,
-          metadata.models.description,
-          "Model"
-        )
+        buildCustomTitle(models.name, models.description, "Model")
       );
-      this.updateModelDropdown(metadata.models, starredModels);
+      this.updateModelDropdown(models, new Set(starredModels));
     } else {
       this.elements.modelDropdown.style.display = "none";
     }
-
-    this.renderGenericConfigOptions(metadata.genericConfigOptions ?? []);
   }
 
   setModeValue(modeId: string): void {
@@ -264,6 +273,7 @@ export class SessionToolbarComponent {
 
     for (const id of this.configOptionDropdowns.keys()) {
       if (!incomingIds.has(id)) {
+        this.configOptionDropdowns.get(id)?.dispose();
         const element = container.querySelector<HTMLElement>(
           `[data-config-id="${cssEscapeAttr(id)}"]`
         );

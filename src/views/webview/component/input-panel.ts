@@ -492,11 +492,67 @@ export class InputPanelComponent implements MessageHandler {
   }
 
   /**
-   * Replace the recorded entries for one agent (host response to
-   * `getPromptHistory`).
+   * Merge or replace the recorded entries for one agent (host response to
+   * `getPromptHistory`). Merging preserves any locally queued/sent entries
+   * that were dispatched while the host read was in flight, without duplicating
+   * entries whose timestamps were clamped or monotonically adjusted by the host.
    */
   private setHistory(agentId: string, entries: PromptHistoryEntry[]): void {
-    this.historyByAgent.set(agentId, entries);
+    const existing = this.historyByAgent.get(agentId) ?? [];
+    if (existing.length === 0) {
+      this.historyByAgent.set(agentId, entries);
+      return;
+    }
+    const merged = [...entries];
+    const minTs =
+      entries.length >= MAX_PROMPT_HISTORY ? entries[0].ts : -Infinity;
+    const mergedKeys = merged.map((entry) => computeSegmentKey(entry.segments));
+    const matched = new Set<number>();
+
+    for (const item of existing) {
+      if (item.ts < minTs) continue;
+      const itemKey = computeSegmentKey(item.segments);
+
+      // 1. Try exact match (same ts and segments)
+      const exactIndex = merged.findIndex(
+        (entry, index) =>
+          !matched.has(index) &&
+          entry.ts === item.ts &&
+          mergedKeys[index] === itemKey
+      );
+      if (exactIndex !== -1) {
+        matched.add(exactIndex);
+        continue;
+      }
+
+      // 2. Fall back to unconsumed counterpart with identical segments whose
+      // timestamp is >= item.ts (host monotonically clamped/adjusted the ts).
+      // Entries with ts < item.ts are older historical prompts and must not swallow this one.
+      let fallbackIndex = -1;
+      let minDiff = Infinity;
+      for (let i = 0; i < merged.length; i++) {
+        if (
+          !matched.has(i) &&
+          mergedKeys[i] === itemKey &&
+          merged[i].ts >= item.ts
+        ) {
+          const diff = merged[i].ts - item.ts;
+          if (diff < minDiff) {
+            minDiff = diff;
+            fallbackIndex = i;
+          }
+        }
+      }
+      if (fallbackIndex !== -1) {
+        matched.add(fallbackIndex);
+        continue;
+      }
+
+      // 3. New locally sent entry that host has not returned yet
+      merged.push(item);
+    }
+    merged.sort((a, b) => a.ts - b.ts);
+    this.historyByAgent.set(agentId, merged.slice(-MAX_PROMPT_HISTORY));
   }
 
   /** Recorded entries for the active session's agent, oldest first. */
@@ -835,4 +891,18 @@ function segmentsToMessage(
   if (!text && images.length === 0) return null;
 
   return { text, images, mentions };
+}
+
+/**
+ * Compute a compact comparison key for an entry's segments.
+ * Truncates multi-MB image dataUrls to metadata so that string comparison
+ * is fast and does not repeatedly serialize or allocate large strings.
+ */
+function computeSegmentKey(segments: PromptHistorySegment[]): string {
+  return JSON.stringify(segments, (key, value) => {
+    if (key === "dataUrl" && typeof value === "string" && value.length > 256) {
+      return `${value.length}:${value.slice(0, 64)}:${value.slice(-64)}`;
+    }
+    return value;
+  });
 }

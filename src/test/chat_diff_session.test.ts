@@ -3,6 +3,7 @@ import * as assert from "assert";
 import * as vscode from "vscode";
 import { ChatViewProvider } from "../views/chat";
 import { AgentPool } from "../acp/agent-pool";
+import { InMemoryPromptHistoryStore } from "../views/prompt-history-store";
 // ACPClient unused
 
 class FakeMemento implements vscode.Memento {
@@ -24,7 +25,12 @@ function createProviderWithMock(
   memento: vscode.Memento
 ): ChatViewProvider {
   const uri = vscode.Uri.file("/tmp");
-  return new ChatViewProvider(uri, pool, memento);
+  return new ChatViewProvider(
+    uri,
+    pool,
+    memento,
+    new InMemoryPromptHistoryStore()
+  );
 }
 
 suite("ChatViewProvider Diff Session Isolation", () => {

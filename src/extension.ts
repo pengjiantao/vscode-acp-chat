@@ -3,11 +3,14 @@ import { AgentPool } from "./acp/agent-pool";
 import { ChatViewProvider } from "./views/chat";
 import { getAgentsWithStatus } from "./acp/agents";
 import { DesktopNotificationHandler } from "./notifications/handler";
+import { PromptHistoryStore } from "./views/prompt-history-store";
 
 /** VSCode ACP agent pool managing multiple agent connections. */
 let agentPool: AgentPool | undefined;
 /** Chat view provider instance. */
 let chatProvider: ChatViewProvider | undefined;
+/** Pending history writes are drained during normal extension shutdown. */
+let promptHistory: PromptHistoryStore | undefined;
 /** Status bar item showing connection state. */
 let statusBarItem: vscode.StatusBarItem | undefined;
 
@@ -16,6 +19,15 @@ let statusBarItem: vscode.StatusBarItem | undefined;
  * Sets up the chat view, status bar, commands, and configuration watchers.
  */
 export function activate(context: vscode.ExtensionContext) {
+  promptHistory = new PromptHistoryStore(
+    context.globalState,
+    vscode.Uri.joinPath(context.globalStorageUri, "prompt-history"),
+    () => {
+      void vscode.window.showWarningMessage(
+        "Unreadable prompt history was preserved in a .corrupt backup. New prompts will continue to be recorded."
+      );
+    }
+  );
   // Open Developer Tools for webview debugging
   context.subscriptions.push(
     vscode.commands.registerCommand("vscode-acp-chat.openDevTools", () => {
@@ -34,6 +46,7 @@ export function activate(context: vscode.ExtensionContext) {
     context.extensionUri,
     agentPool,
     context.globalState,
+    promptHistory,
     desktopNotifications
   );
 
@@ -427,6 +440,15 @@ export function activate(context: vscode.ExtensionContext) {
       agentPool?.dispose();
     },
   });
+
+  // Register the view and commands before starting potentially large I/O.
+  // History operations themselves await this shared initialization promise.
+  void promptHistory.initialize().catch((error: unknown) => {
+    console.warn("[PromptHistoryStore] Migration failed:", error);
+    void vscode.window.showWarningMessage(
+      "Could not migrate prompt history. Existing history is preserved. Check that the extension's global storage directory is writable, then reload the window."
+    );
+  });
 }
 
 /**
@@ -483,6 +505,11 @@ function updateStatusBar(): void {
 /**
  * Cleans up resources when the extension is deactivated.
  */
-export function deactivate() {
+export async function deactivate() {
   agentPool?.dispose();
+  try {
+    await promptHistory?.flush();
+  } catch (error) {
+    console.warn("[PromptHistoryStore] Flush failed on deactivate:", error);
+  }
 }
