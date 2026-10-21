@@ -6052,6 +6052,152 @@ suite("Webview", () => {
       );
       dom.window.close();
     });
+
+    test("styles diff action buttons with transparent base, semantic icon colors, and toolbar hover/active", () => {
+      const vscodeCss = fs.readFileSync(
+        path.resolve(__dirname, "..", "..", "media", "vscode.css"),
+        "utf8"
+      );
+      const mainCss = fs.readFileSync(
+        path.resolve(__dirname, "..", "..", "media", "main.css"),
+        "utf8"
+      );
+
+      const html = `<!DOCTYPE html>
+<html>
+<head>
+  <style>${vscodeCss}</style>
+  <style>${mainCss}</style>
+</head>
+<body class="vscode-light">
+  <button class="diff-action-btn accept-all">
+    <span class="codicon codicon-check"></span>
+  </button>
+  <button class="diff-action-btn rollback-all">
+    <span class="codicon codicon-discard"></span>
+  </button>
+  <button class="diff-item-btn review">
+    <span class="codicon codicon-diff"></span>
+  </button>
+  <button class="diff-item-btn accept">
+    <span class="codicon codicon-check"></span>
+  </button>
+  <button class="diff-item-btn rollback">
+    <span class="codicon codicon-discard"></span>
+  </button>
+</body>
+</html>`;
+
+      const dom = new JSDOM(html);
+      const doc = dom.window.document;
+      const acceptBtn = doc.querySelector(
+        ".diff-action-btn.accept-all"
+      ) as HTMLElement;
+      const acceptIcon = doc.querySelector(
+        ".accept-all .codicon"
+      ) as HTMLElement;
+      const rollbackIcon = doc.querySelector(
+        ".rollback-all .codicon"
+      ) as HTMLElement;
+      const itemAcceptIcon = doc.querySelector(
+        ".diff-item-btn.accept .codicon"
+      ) as HTMLElement;
+      const itemRollbackIcon = doc.querySelector(
+        ".diff-item-btn.rollback .codicon"
+      ) as HTMLElement;
+
+      // 1. Base rule: asserted at declaration level on purpose. JSDOM drops
+      // `var()` declarations, so a computed backgroundColor check would report
+      // "transparent" even with the base rule deleted -- it cannot catch the
+      // regression this rule exists for.
+      const baseMatch = mainCss.match(
+        /\.diff-action-btn,\s*\.diff-item-btn\s*\{([^}]+)\}/
+      );
+      assert.ok(baseMatch, "diff buttons need a shared base rule");
+      const baseBody = baseMatch[1];
+      assert.ok(
+        baseBody.includes("background: transparent"),
+        "base rule must override vscode.css button background with transparent"
+      );
+      assert.ok(
+        !baseBody.includes("var(--vscode-button-background)"),
+        "base rule must not inherit the vscode button background"
+      );
+
+      // Exact string rather than substring checks: `includes("color")` would
+      // also match vscode.css's default `background-color 0.1s ease`.
+      const transition = dom.window
+        .getComputedStyle(acceptBtn)
+        .transition.replace(/\s+/g, " ")
+        .trim();
+      assert.strictEqual(
+        transition,
+        "background-color 0.15s ease, color 0.15s ease",
+        "diff buttons should animate both background and icon color"
+      );
+
+      // Computed icon colors do resolve the cascade: without the selectors
+      // below, the codicon would inherit var(--vscode-button-foreground).
+      assert.strictEqual(
+        dom.window.getComputedStyle(acceptIcon).color,
+        "var(--vscode-testing-iconPassed)",
+        "accept-all icon should have passed test icon color"
+      );
+      assert.strictEqual(
+        dom.window.getComputedStyle(rollbackIcon).color,
+        "var(--vscode-errorForeground)",
+        "rollback-all icon should have error foreground color"
+      );
+      assert.strictEqual(
+        dom.window.getComputedStyle(itemAcceptIcon).color,
+        "var(--vscode-testing-iconPassed)",
+        "per-file accept icon should have passed test icon color"
+      );
+      assert.strictEqual(
+        dom.window.getComputedStyle(itemRollbackIcon).color,
+        "var(--vscode-errorForeground)",
+        "per-file rollback icon should have error foreground color"
+      );
+
+      // 2. Declaration-level assertions for pseudo-classes that JSDOM cannot simulate
+      const hoverMatch = mainCss.match(
+        /\.diff-action-btn:hover:not\(:disabled\)[^{]*\{([^}]+)\}/
+      );
+      assert.ok(hoverMatch, "hover rule must include :not(:disabled)");
+      const hoverBody = hoverMatch[1];
+      assert.ok(
+        hoverBody.includes("--vscode-toolbar-hoverBackground"),
+        "hover rule must use --vscode-toolbar-hoverBackground"
+      );
+      assert.ok(
+        hoverBody.includes("rgba(128, 128, 128, 0.15)"),
+        "hover rule must provide light/dark neutral fallback"
+      );
+      assert.ok(
+        hoverBody.includes("color: var(--vscode-foreground)"),
+        "hover rule must set foreground color"
+      );
+      assert.ok(
+        !hoverBody.includes("!important"),
+        "hover rule should not need !important"
+      );
+
+      const activeMatch = mainCss.match(
+        /\.diff-action-btn:active:not\(:disabled\)[^{]*\{([^}]+)\}/
+      );
+      assert.ok(activeMatch, "active rule must include :not(:disabled)");
+      const activeBody = activeMatch[1];
+      assert.ok(
+        activeBody.includes("--vscode-toolbar-activeBackground"),
+        "active rule must use --vscode-toolbar-activeBackground"
+      );
+      assert.ok(
+        !activeBody.includes("!important"),
+        "active rule should not need !important"
+      );
+
+      dom.window.close();
+    });
   });
 
   suite("StatePersistenceService", () => {
