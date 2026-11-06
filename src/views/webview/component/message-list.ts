@@ -24,6 +24,7 @@ import { TextBlock } from "../block/text-block";
 import { ToolBlock } from "../block/tool-block";
 import { ElicitationBlock } from "../block/elicitation-block";
 import { CompactionBlock } from "../block/compaction-block";
+import { renderUserMarkdown } from "../user-markdown";
 
 /**
  * The wire `kind` string from the host is unconstrained (SDK type), while
@@ -1035,7 +1036,9 @@ export class MessageListComponent implements MessageHandler {
     messageEl.setAttribute("aria-label", label);
 
     if (text) {
-      messageEl.appendChild(this.renderMessageText(text, type, mentions));
+      messageEl.appendChild(
+        this.renderMessageText(text, type, mentions, session.availableCommands)
+      );
     }
 
     session.containerEl.appendChild(messageEl);
@@ -1374,100 +1377,65 @@ export class MessageListComponent implements MessageHandler {
   }
 
   // -------------------------------------------------------------------
-  // Message text rendering (unchanged logic)
+  // Message text rendering
   // -------------------------------------------------------------------
 
   private renderMessageText(
     text: string,
     type: MessageType,
-    mentions?: Mention[]
+    mentions?: Mention[],
+    commands: AvailableCommand[] = []
   ): HTMLElement {
-    const { doc } = this.ctx;
-    const textEl = doc.createElement("div");
+    const textEl = this.ctx.doc.createElement("div");
     textEl.className = "message-content-text";
 
+    if (type === "user") {
+      textEl.classList.add("markdown-body");
+      renderUserMarkdown(textEl, text, {
+        mentions,
+        commands,
+        chipRenderer: this.chipRenderer,
+      });
+      return textEl;
+    }
+
+    this.renderPlainMessageText(textEl, text, mentions);
+    return textEl;
+  }
+
+  /**
+   * Plain-text rendering for error/system messages. User messages go through
+   * the Markdown pipeline instead.
+   */
+  private renderPlainMessageText(
+    textEl: HTMLElement,
+    text: string,
+    mentions?: Mention[]
+  ): void {
+    const { doc } = this.ctx;
     const placeholderRegex = /__MENTION_(\d+)__/g;
-    const commandRegex = /(?<=^|\s)\/[\w-]+(?=\s|$)/g;
 
-    type Token =
-      | { type: "mention"; start: number; end: number; index: number }
-      | { type: "command"; start: number; end: number; name: string };
-
-    const tokens: Token[] = [];
     let match: RegExpExecArray | null;
+    let lastIndex = 0;
 
     while ((match = placeholderRegex.exec(text)) !== null) {
-      tokens.push({
-        type: "mention",
-        start: match.index,
-        end: placeholderRegex.lastIndex,
-        index: parseInt(match[1], 10),
-      });
-    }
-
-    if (type === "user") {
-      while ((match = commandRegex.exec(text)) !== null) {
-        const commandName = match[0].substring(1);
-        const command = this.availableCommands.find(
-          (availableCommand) => availableCommand.name === commandName
-        );
-        if (command) {
-          tokens.push({
-            type: "command",
-            start: match.index,
-            end: commandRegex.lastIndex,
-            name: commandName,
-          });
-        }
-      }
-    }
-
-    tokens.sort((a, b) => a.start - b.start);
-
-    const validTokens: Token[] = [];
-    let currentEnd = 0;
-    for (const token of tokens) {
-      if (token.start >= currentEnd) {
-        validTokens.push(token);
-        currentEnd = token.end;
-      }
-    }
-
-    let lastIndex = 0;
-    for (const token of validTokens) {
-      if (token.start > lastIndex) {
+      if (match.index > lastIndex) {
         textEl.appendChild(
-          doc.createTextNode(text.substring(lastIndex, token.start))
+          doc.createTextNode(text.substring(lastIndex, match.index))
         );
       }
 
-      if (token.type === "mention") {
-        if (mentions && mentions[token.index]) {
-          textEl.appendChild(
-            this.chipRenderer.renderMentionChip(mentions[token.index], true)
-          );
-        }
-      } else if (token.type === "command") {
-        const command = this.availableCommands.find(
-          (availableCommand) => availableCommand.name === token.name
-        )!;
-        textEl.appendChild(
-          this.chipRenderer.renderCommandChip(
-            "/" + token.name,
-            command.description,
-            true
-          )
-        );
+      const mention = mentions?.[parseInt(match[1], 10)];
+      if (mention) {
+        textEl.appendChild(this.chipRenderer.renderMentionChip(mention, true));
       }
 
-      lastIndex = token.end;
+      lastIndex = placeholderRegex.lastIndex;
     }
 
     if (lastIndex < text.length) {
       textEl.appendChild(doc.createTextNode(text.substring(lastIndex)));
     }
-
-    return textEl;
   }
 
   // -------------------------------------------------------------------

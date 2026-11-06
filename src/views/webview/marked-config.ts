@@ -8,7 +8,7 @@
  * and later renders replay the cached HTML instead of re-running hljs.
  */
 
-import { marked } from "marked";
+import { marked, Marked } from "marked";
 import hljs from "highlight.js";
 import { escapeHtml } from "./html-utils";
 
@@ -96,10 +96,10 @@ export function hasUnclosedFence(text: string): boolean {
 }
 
 /**
- * Custom renderer override for links. Code blocks are emitted plain here and
- * highlighted by highlightCodeBlocks() after parsing.
+ * Shared renderer overrides for assistant and user messages. Code blocks are
+ * emitted plain here and highlighted by highlightCodeBlocks() after parsing.
  */
-const renderer = {
+const sharedRenderer = {
   code({ text, lang }: { text: string; lang?: string }) {
     return `<div class="code-block-wrapper"><pre><code class="hljs" data-acp-lang="${escapeHtml(lang || "")}">${escapeHtml(text)}</code></pre><button class="code-copy-btn" acp-title="Copy code"><span class="codicon codicon-copy"></span></button></div>`;
   },
@@ -122,6 +122,26 @@ const renderer = {
     const titleAttr = escapedTitle ? ` title="${escapedTitle}"` : "";
     return `<a href="${escapedHref}"${titleAttr} acp-title="${tooltipText}">${text}</a>`;
   },
+  image({
+    href,
+    title,
+    text,
+  }: {
+    href: string;
+    title?: string | null;
+    text: string;
+  }) {
+    // marked's default image renderer does not validate the protocol; reject
+    // script URLs here just like the link renderer does.
+    if (/^(javascript|vbscript):/i.test(href.trim())) {
+      return escapeHtml(text);
+    }
+    const escapedHref = escapeHtml(href);
+    const escapedAlt = escapeHtml(text);
+    const escapedTitle = title ? escapeHtml(title) : "";
+    const titleAttr = escapedTitle ? ` title="${escapedTitle}"` : "";
+    return `<img src="${escapedHref}" alt="${escapedAlt}"${titleAttr}>`;
+  },
 };
 
 // Merge renderer and options into the global marked instance.
@@ -130,7 +150,24 @@ const renderer = {
 marked.use({
   breaks: true,
   gfm: true,
-  renderer,
+  renderer: sharedRenderer,
+});
+
+/**
+ * User-message Marked instance. Shares code/link/image rendering with the
+ * assistant instance but escapes raw HTML: user text is untrusted input and
+ * must never be able to inject elements. The assistant instance intentionally
+ * keeps marked's default raw-HTML passthrough.
+ */
+export const userMarked = new Marked({
+  breaks: true,
+  gfm: true,
+  renderer: {
+    ...sharedRenderer,
+    html({ text }: { text: string }) {
+      return escapeHtml(text);
+    },
+  },
 });
 
 export { marked };
