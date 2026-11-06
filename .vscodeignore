@@ -27,7 +27,9 @@ opencode.jsonc
 package-lock.json
 .versionrc
 
-# Docs — keep README + CHANGELOG
+# Docs — keep README + CHANGELOG. vsce's *.md only matches the repo root,
+# so nested docs need an explicit exclusion.
+docs/**
 *.md
 !README.md
 !CHANGELOG.md

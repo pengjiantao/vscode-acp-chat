@@ -3,6 +3,24 @@ import type { Mention } from "../types";
 import { escapeHtml } from "../html-utils";
 import { getFileIconHtml, getFolderIconHtml } from "../file-icon";
 
+function getMentionFilename(mention: Mention): string {
+  return mention.path
+    ? mention.path.split(/[/\\]/).pop() || mention.name
+    : mention.name.split(/[/\\]/).pop() || mention.name;
+}
+
+/**
+ * Human-readable label for a mention: file name (not full path) plus an
+ * optional line range. Shared by chip rendering and markdown fallback paths.
+ */
+export function getMentionDisplayLabel(mention: Mention): string {
+  const filename = getMentionFilename(mention);
+
+  return mention.range
+    ? `${filename}:${mention.range.startLine}-${mention.range.endLine}`
+    : filename;
+}
+
 /**
  * Renders mention chips (@file, @folder, @image, @terminal, @selection) and
  * command chips (/command) as non-editable spans inside the contenteditable
@@ -50,14 +68,8 @@ export class ChipRendererComponent {
     if (mention.dataUrl) chip.dataset.dataUrl = mention.dataUrl;
 
     const mentionType = mention.type || "file";
-    const filename = mention.path
-      ? mention.path.split(/[/\\]/).pop() || mention.name
-      : mention.name.split(/[/\\]/).pop() || mention.name;
-
-    let displayLabel = filename;
-    if (mention.range) {
-      displayLabel += `:${mention.range.startLine}-${mention.range.endLine}`;
-    }
+    const filename = getMentionFilename(mention);
+    const displayLabel = getMentionDisplayLabel(mention);
 
     const typeConfigs: Record<
       string,

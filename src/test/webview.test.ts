@@ -864,6 +864,18 @@ suite("Webview", () => {
       assert.ok(dataHtml.includes("click me"));
     });
 
+    test("filters dangerous URI schemes in markdown images", () => {
+      const jsHtml = marked.parse("![alt text](javascript:alert(1))") as string;
+      assert.ok(!jsHtml.includes("<img "));
+      assert.ok(jsHtml.includes("alt text"));
+
+      const dataHtml = marked.parse(
+        "![alt text](data:image/png;base64,abc)"
+      ) as string;
+      assert.ok(dataHtml.includes("<img "));
+      assert.ok(dataHtml.includes('src="data:image/png;base64,abc"'));
+    });
+
     test("emits plain tagged code and highlights closed blocks once", () => {
       const dom = new JSDOM("<!DOCTYPE html><body></body>", {
         url: "https://localhost",
@@ -1465,6 +1477,214 @@ suite("Webview", () => {
       });
     });
 
+    suite("user message markdown", () => {
+      function sendUserMessage(
+        text: string,
+        options: {
+          mentions?: Mention[];
+          commands?: { name: string; description?: string }[];
+        } = {}
+      ): HTMLElement {
+        establishSession(controller);
+        if (options.commands) {
+          controller.handleMessage({
+            type: "availableCommands",
+            sessionId: "session-1",
+            agentId: "test-agent",
+            commands: options.commands,
+          });
+        }
+        controller.handleMessage({
+          type: "userMessage",
+          text,
+          sessionId: "session-1",
+          agentId: "test-agent",
+          mentions: options.mentions,
+        });
+        const messages = elements.messagesEl.querySelectorAll(".message.user");
+        return messages[messages.length - 1] as HTMLElement;
+      }
+
+      test("preserves plain text content exactly", () => {
+        const msg = sendUserMessage("Hello!");
+        assert.strictEqual(msg.textContent, "Hello!");
+      });
+
+      test("renders inline markdown", () => {
+        const msg = sendUserMessage("This is **bold** and `code`.");
+        assert.ok(msg.querySelector("strong"));
+        assert.ok(msg.querySelector("code"));
+      });
+
+      test("renders headings, lists, and fenced code blocks", () => {
+        const msg = sendUserMessage(
+          [
+            "# Title",
+            "",
+            "- one",
+            "- two",
+            "",
+            "```ts",
+            "const x = 1;",
+            "```",
+          ].join("\n")
+        );
+        assert.ok(msg.querySelector("h1"));
+        assert.strictEqual(msg.querySelectorAll("ul > li").length, 2);
+        assert.ok(msg.querySelector("pre code"));
+        assert.ok(msg.querySelector(".code-copy-btn"));
+      });
+
+      test("renders GFM tables", () => {
+        const msg = sendUserMessage(
+          ["| a | b |", "| - | - |", "| 1 | 2 |"].join("\n")
+        );
+        assert.ok(msg.querySelector("table"));
+        assert.strictEqual(msg.querySelectorAll("th").length, 2);
+        assert.strictEqual(msg.querySelectorAll("td").length, 2);
+      });
+
+      test("renders GFM task lists", () => {
+        const msg = sendUserMessage("- [ ] todo");
+        assert.ok(msg.querySelector('input[type="checkbox"]'));
+      });
+
+      test("renders a single newline as br", () => {
+        const msg = sendUserMessage("line1\nline2");
+        assert.ok(msg.querySelector("br"));
+      });
+
+      test("renders mention chips inside emphasis", () => {
+        const msg = sendUserMessage("**__MENTION_0__**", {
+          mentions: [
+            { name: "test.ts", path: "/path/to/test.ts", type: "file" },
+          ],
+        });
+        const chip = msg.querySelector("strong .mention-chip");
+        assert.ok(chip);
+        assert.strictEqual(chip?.textContent, "test.ts");
+      });
+
+      test("keeps unresolved mention placeholders literal", () => {
+        const msg = sendUserMessage("Check __MENTION_0__");
+        assert.strictEqual(msg.querySelector(".mention-chip"), null);
+        assert.ok(msg.textContent?.includes("__MENTION_0__"));
+      });
+
+      test("downgrades mentions inside inline code", () => {
+        const msg = sendUserMessage("`__MENTION_0__`", {
+          mentions: [
+            { name: "test.ts", path: "/path/to/test.ts", type: "file" },
+          ],
+        });
+        const code = msg.querySelector("code");
+        assert.ok(code);
+        assert.strictEqual(code?.textContent, "test.ts");
+        assert.strictEqual(code?.querySelector(".mention-chip"), null);
+      });
+
+      test("resolves a mention in a link target", () => {
+        const msg = sendUserMessage("[open](__MENTION_0__)", {
+          mentions: [
+            { name: "test.ts", path: "/path/to/test.ts", type: "file" },
+          ],
+        });
+        const anchor = msg.querySelector("a");
+        assert.ok(anchor);
+        assert.strictEqual(anchor?.getAttribute("href"), "/path/to/test.ts");
+        assert.strictEqual(anchor?.getAttribute("acp-title"), "test.ts");
+      });
+
+      test("resolves an image mention in an image target", () => {
+        const msg = sendUserMessage("![alt](__MENTION_0__)", {
+          mentions: [
+            {
+              name: "pic.png",
+              type: "image",
+              dataUrl: "data:image/png;base64,abc",
+            },
+          ],
+        });
+        const img = msg.querySelector("img");
+        assert.ok(img);
+        assert.strictEqual(
+          img?.getAttribute("src"),
+          "data:image/png;base64,abc"
+        );
+      });
+
+      test("removes unresolved attributes instead of leaking sentinels", () => {
+        const msg = sendUserMessage("[open](__MENTION_0__)");
+        const anchor = msg.querySelector("a");
+        assert.ok(anchor);
+        assert.strictEqual(anchor?.hasAttribute("href"), false);
+        assert.strictEqual(anchor?.hasAttribute("acp-title"), false);
+      });
+
+      test("renders command chips outside code", () => {
+        const msg = sendUserMessage("/explain this code", {
+          commands: [{ name: "explain", description: "Explain code" }],
+        });
+        const chip = msg.querySelector(".command-chip");
+        assert.ok(chip);
+        assert.strictEqual(chip?.textContent, "/explain");
+      });
+
+      test("does not render command chips inside code blocks", () => {
+        const msg = sendUserMessage(["```", "/explain", "```"].join("\n"), {
+          commands: [{ name: "explain", description: "Explain code" }],
+        });
+        assert.strictEqual(msg.querySelector(".command-chip"), null);
+        assert.ok(msg.querySelector("code")?.textContent?.includes("/explain"));
+      });
+
+      test("does not render unknown commands as chips", () => {
+        const msg = sendUserMessage("/unknown", {
+          commands: [{ name: "explain", description: "Explain code" }],
+        });
+        assert.strictEqual(msg.querySelector(".command-chip"), null);
+        assert.ok(msg.textContent?.includes("/unknown"));
+      });
+
+      test("escapes raw HTML", () => {
+        const msg = sendUserMessage('<b onclick="alert(1)">hi</b>');
+        assert.strictEqual(msg.querySelector("b"), null);
+        assert.ok(msg.textContent?.includes('<b onclick="alert(1)">hi</b>'));
+      });
+
+      test("rejects javascript link URLs", () => {
+        const msg = sendUserMessage("[x](javascript:alert(1))");
+        assert.strictEqual(msg.querySelector("a"), null);
+        assert.ok(msg.textContent?.includes("x"));
+      });
+
+      test("rejects javascript image URLs", () => {
+        const msg = sendUserMessage("![x](javascript:alert(1))");
+        assert.strictEqual(msg.querySelector("img"), null);
+        assert.ok(msg.textContent?.includes("x"));
+      });
+
+      test("does not decode entity-encoded javascript URLs", () => {
+        const msg = sendUserMessage(
+          "[x](&#106;avascript:alert(1)) ![y](&#106;avascript:alert(1))"
+        );
+        assert.strictEqual(
+          msg.querySelector("a")?.getAttribute("href"),
+          "&#106;avascript:alert(1)"
+        );
+        assert.strictEqual(
+          msg.querySelector("img")?.getAttribute("src"),
+          "&#106;avascript:alert(1)"
+        );
+      });
+
+      test("leaves error messages as plain text", () => {
+        const msg = controller.messageList.addMessage("**x**", "error");
+        assert.strictEqual(msg.querySelector("strong"), null);
+        assert.strictEqual(msg.textContent, "**x**");
+      });
+    });
+
     suite("updateStatus", () => {
       test("saves state after update", () => {
         establishSession(controller);
@@ -1620,6 +1840,31 @@ suite("Webview", () => {
           mentionChip.querySelector(".file-type-icon"),
           "Image icon should exist"
         );
+      });
+
+      test("does not render javascript image URLs in assistant messages", () => {
+        establishSession(controller);
+        controller.handleMessage({
+          type: "streamStart",
+          sessionId: "session-1",
+          agentId: "test-agent",
+        });
+        controller.handleMessage({
+          type: "streamChunk",
+          text: "![x](javascript:alert(1))",
+          sessionId: "session-1",
+          agentId: "test-agent",
+        });
+        controller.handleMessage({
+          type: "streamEnd",
+          stopReason: "end_turn",
+          sessionId: "session-1",
+          agentId: "test-agent",
+        });
+        const assistant =
+          elements.messagesEl.querySelector(".message.assistant");
+        assert.strictEqual(assistant?.querySelector("img"), null);
+        assert.ok(assistant?.textContent?.includes("x"));
       });
 
       test("handles connectionState", () => {
