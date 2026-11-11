@@ -1,5 +1,5 @@
 import { EventEmitter, Readable, Writable } from "stream";
-import * as acp from "@agentclientprotocol/sdk";
+import * as acp from "@agentclientprotocol/sdk/unstable";
 
 export type DemoMode = "ansi" | "plan" | "default" | "usage";
 
@@ -17,6 +17,7 @@ export interface MockACPServerOptions {
   enableCloseSession?: boolean;
   enableForkSession?: boolean;
   enableAdditionalDirectories?: boolean;
+  enableNesDocument?: boolean;
   useConfigOptions?: boolean;
   emitUsageUpdate?: UsageUpdatePayload | null;
   /**
@@ -45,6 +46,7 @@ export class MockACPServer {
   private enableCloseSession: boolean;
   private enableForkSession: boolean;
   private enableAdditionalDirectories: boolean;
+  private enableNesDocument: boolean;
   private useConfigOptions: boolean;
   private emitUsageUpdate: UsageUpdatePayload | null;
   private emitCommandsOnLoad: "pre-response" | "post-response" | null;
@@ -70,6 +72,7 @@ export class MockACPServer {
     this.enableForkSession = options.enableForkSession ?? false;
     this.enableAdditionalDirectories =
       options.enableAdditionalDirectories ?? false;
+    this.enableNesDocument = options.enableNesDocument ?? false;
     this.useConfigOptions = options.useConfigOptions ?? false;
     this.emitUsageUpdate = options.emitUsageUpdate ?? null;
     this.emitCommandsOnLoad = options.emitCommandsOnLoad ?? null;
@@ -132,6 +135,21 @@ export class MockACPServer {
                 ? { additionalDirectories: {} }
                 : {}),
             },
+            ...(this.enableNesDocument
+              ? {
+                  nes: {
+                    events: {
+                      document: {
+                        didOpen: {},
+                        didChange: { syncKind: "full" },
+                        didClose: {},
+                        didSave: {},
+                        didFocus: {},
+                      },
+                    },
+                  },
+                }
+              : {}),
           },
         });
         break;
@@ -785,6 +803,7 @@ export class MockACPServer {
 }
 
 export interface MockChildProcess extends EventEmitter {
+  mockServer: MockACPServer;
   stdin: Writable;
   stdout: Readable;
   stderr: Readable;

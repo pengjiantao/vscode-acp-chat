@@ -1,7 +1,7 @@
 /* eslint-disable @typescript-eslint/no-explicit-any */
 import * as assert from "assert";
 import { ACPClient } from "../acp/client";
-import { CreateElicitationRequest } from "@agentclientprotocol/sdk";
+import { CreateElicitationRequest } from "@agentclientprotocol/sdk/unstable";
 
 function makeFormRequest(
   overrides: Partial<CreateElicitationRequest> = {}

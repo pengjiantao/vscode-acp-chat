@@ -114,6 +114,73 @@ suite("DocumentSyncManager", () => {
     });
   });
 
+  suite(
+    "notify methods - sends notifications when NES capability advertised",
+    () => {
+      let nesClient: ACPClient;
+      let mockServer: import("./mocks/acp-server").MockACPServer;
+
+      setup(() => {
+        nesClient = new ACPClient({
+          agentConfig: {
+            id: "mock-nes-agent",
+            name: "Mock NES Agent",
+            command: "mock",
+            args: [],
+          },
+          spawn: (
+            _command: string,
+            _args: string[],
+            _options: unknown
+          ): ChildProcess => {
+            const proc = createMockProcess({ enableNesDocument: true });
+            mockServer = proc.mockServer;
+            return proc as unknown as ChildProcess;
+          },
+          skipAvailabilityCheck: true,
+        });
+      });
+
+      teardown(() => {
+        nesClient.dispose();
+      });
+
+      test("should report NES capabilities and send document/didOpen when session active", async () => {
+        await nesClient.connect();
+        const caps = nesClient.getNesDocumentCapabilities();
+        assert.strictEqual(caps.didOpen, true);
+        assert.deepStrictEqual(caps.didChange, { syncKind: "full" });
+        assert.strictEqual(caps.didClose, true);
+        assert.strictEqual(caps.didSave, true);
+        assert.strictEqual(caps.didFocus, true);
+
+        // Create session so notifications fan out
+        const session = await nesClient.newSession("/workspace");
+        assert.ok(session.sessionId);
+
+        await nesClient.notifyDidOpenDocument({
+          uri: "file:///workspace/test.ts",
+          text: "console.log(1);",
+          languageId: "typescript",
+          version: 1,
+        });
+
+        const requests = mockServer.receivedRequests;
+        const openNotification = requests.find(
+          (r: { method: string }) => r.method === "document/didOpen"
+        );
+        assert.ok(
+          openNotification,
+          "document/didOpen notification should have been sent"
+        );
+        assert.strictEqual(
+          (openNotification?.params as Record<string, unknown>)?.uri,
+          "file:///workspace/test.ts"
+        );
+      });
+    }
+  );
+
   suite("DocumentSyncManager lifecycle", () => {
     test("should initialize without errors", () => {
       const manager = new DocumentSyncManager(client);

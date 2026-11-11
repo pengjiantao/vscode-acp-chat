@@ -1,4 +1,4 @@
-import type { McpServer, EnvVariable } from "@agentclientprotocol/sdk";
+import type { McpServer, EnvVariable } from "@agentclientprotocol/sdk/unstable";
 
 /**
  * Normalized MCP server configuration used by the ACP client.

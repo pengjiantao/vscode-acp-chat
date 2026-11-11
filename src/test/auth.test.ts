@@ -1,5 +1,8 @@
 import * as assert from "assert";
-import { RequestError, type AuthMethod } from "@agentclientprotocol/sdk";
+import {
+  RequestError,
+  type AuthMethod,
+} from "@agentclientprotocol/sdk/unstable";
 import {
   ACPClient,
   AUTH_REQUIRED_CODE,

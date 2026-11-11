@@ -49,7 +49,7 @@ import {
   type PlanEntry,
   type NewSessionResponse,
   type LoadSessionResponse,
-} from "@agentclientprotocol/sdk";
+} from "@agentclientprotocol/sdk/unstable";
 import type {
   ExtensionMessage,
   FileLineRange,

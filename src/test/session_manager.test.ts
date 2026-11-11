@@ -1,6 +1,6 @@
 import * as assert from "assert";
 import { ChildProcess } from "child_process";
-import { type SessionUpdate } from "@agentclientprotocol/sdk";
+import { type SessionUpdate } from "@agentclientprotocol/sdk/unstable";
 import { ACPClient, type SpawnFunction } from "../acp/client";
 import {
   LocalSessionManager,

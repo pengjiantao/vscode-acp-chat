@@ -24,7 +24,7 @@ import type {
   KillTerminalRequest,
   ReleaseTerminalRequest,
   SessionConfigOption,
-} from "@agentclientprotocol/sdk";
+} from "@agentclientprotocol/sdk/unstable";
 
 suite("ACPClient", () => {
   let client: ACPClient;

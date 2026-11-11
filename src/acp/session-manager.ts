@@ -8,7 +8,7 @@
  */
 
 import * as vscode from "vscode";
-import type { SessionInfoUpdate } from "@agentclientprotocol/sdk";
+import type { SessionInfoUpdate } from "@agentclientprotocol/sdk/unstable";
 
 // ---------------------------------------------------------------------------
 // Common types

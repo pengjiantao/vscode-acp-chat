@@ -5,7 +5,7 @@ import * as path from "path";
 import * as vscode from "vscode";
 import { FileHandler } from "../acp/file-handler";
 import { DiffManager } from "../acp/diff-manager";
-import { RequestError } from "@agentclientprotocol/sdk";
+import { RequestError } from "@agentclientprotocol/sdk/unstable";
 
 function tmpDir(): string {
   return path.join(

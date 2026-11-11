@@ -26,7 +26,6 @@ import {
   type KillTerminalResponse,
   type ReleaseTerminalRequest,
   type ReleaseTerminalResponse,
-  type InitializeResponse,
   type NewSessionRequest,
   type NewSessionResponse,
   type PromptResponse,
@@ -34,7 +33,6 @@ import {
   type AvailableCommand,
   type LoadSessionRequest,
   type LoadSessionResponse,
-  type AgentCapabilities,
   type ListSessionsRequest,
   type ListSessionsResponse,
   type DeleteSessionRequest,
@@ -45,20 +43,32 @@ import {
   type ForkSessionResponse,
   type McpServer,
   type McpCapabilities,
-  type DidOpenDocumentNotification,
-  type DidChangeDocumentNotification,
-  type DidCloseDocumentNotification,
-  type DidSaveDocumentNotification,
-  type DidFocusDocumentNotification,
-  type Position,
-  type Range,
   type CreateElicitationRequest,
   type CreateElicitationResponse,
   type CompleteElicitationNotification,
   type AuthMethod,
   type AuthenticateResponse,
-} from "@agentclientprotocol/sdk";
-import * as acp from "@agentclientprotocol/sdk";
+} from "@agentclientprotocol/sdk/unstable";
+import * as acp from "@agentclientprotocol/sdk/unstable";
+import type {
+  AgentCapabilities as NesAgentCapabilities,
+  InitializeResponse as NesInitializeResponse,
+  Position,
+  Range,
+  DidOpenDocumentNotification,
+  DidChangeDocumentNotification,
+  DidCloseDocumentNotification,
+  DidSaveDocumentNotification,
+  DidFocusDocumentNotification,
+} from "@agentclientprotocol/sdk/experimental/nes";
+import * as nes from "@agentclientprotocol/sdk/experimental/nes";
+
+// The document synchronization methods (document/*) and coordinate types (Position,
+// Range) were moved to the Next-Edit Suggestions (NES) module in ACP SDK 2.6.0.
+// NES AgentCapabilities / InitializeResponse extend base v1 with optional nes and
+// positionEncoding fields.
+export type AgentCapabilities = NesAgentCapabilities;
+export type InitializeResponse = NesInitializeResponse;
 import {
   type AgentConfig,
   isAgentAvailable,
@@ -1004,6 +1014,8 @@ export class ACPClient {
 
       this.setState("connected");
       await this.reloadMcpServers();
+      // Note: SDK v1 initialize validates outbound requests but passes raw inbound
+      // responses through without stripping unregistered capabilities like NES (nes.*).
       this.agentCapabilities = initResponse.agentCapabilities ?? null;
       this.authMethods = initResponse.authMethods ?? [];
       return initResponse;
@@ -1798,7 +1810,7 @@ export class ACPClient {
           version: params.version,
         };
         return this.agentCtx!.notify(
-          acp.methods.agent.document.didOpen,
+          nes.methods.agent.document.didOpen,
           notification
         );
       })
@@ -1827,7 +1839,7 @@ export class ACPClient {
           version: params.version,
         };
         return this.agentCtx!.notify(
-          acp.methods.agent.document.didChange,
+          nes.methods.agent.document.didChange,
           notification
         );
       })
@@ -1852,7 +1864,7 @@ export class ACPClient {
           uri: params.uri,
         };
         return this.agentCtx!.notify(
-          acp.methods.agent.document.didClose,
+          nes.methods.agent.document.didClose,
           notification
         );
       })
@@ -1877,7 +1889,7 @@ export class ACPClient {
           uri: params.uri,
         };
         return this.agentCtx!.notify(
-          acp.methods.agent.document.didSave,
+          nes.methods.agent.document.didSave,
           notification
         );
       })
@@ -1908,7 +1920,7 @@ export class ACPClient {
           visibleRange: params.visibleRange,
         };
         return this.agentCtx!.notify(
-          acp.methods.agent.document.didFocus,
+          nes.methods.agent.document.didFocus,
           notification
         );
       })

@@ -4,7 +4,7 @@ import * as vscode from "vscode";
 import type {
   PromptResponse,
   RequestPermissionResponse,
-} from "@agentclientprotocol/sdk";
+} from "@agentclientprotocol/sdk/unstable";
 import { ACPClient } from "../acp/client";
 import { ChatViewProvider } from "../views/chat";
 import {

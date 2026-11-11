@@ -1,5 +1,5 @@
 import * as vscode from "vscode";
-import type { AuthMethod } from "@agentclientprotocol/sdk";
+import type { AuthMethod } from "@agentclientprotocol/sdk/unstable";
 import type { ACPClient } from "./client";
 
 /** Auth methods the agent handles itself via the ACP `authenticate` RPC. */

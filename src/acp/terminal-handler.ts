@@ -13,7 +13,7 @@ import {
   type KillTerminalResponse,
   type ReleaseTerminalRequest,
   type ReleaseTerminalResponse,
-} from "@agentclientprotocol/sdk";
+} from "@agentclientprotocol/sdk/unstable";
 
 const FORCE_KILL_DELAY_MS = 1000;
 

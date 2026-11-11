@@ -1,7 +1,7 @@
 /* eslint-disable @typescript-eslint/no-explicit-any */
 import * as assert from "assert";
 import { ACPClient } from "../acp/client";
-import { RequestPermissionRequest } from "@agentclientprotocol/sdk";
+import { RequestPermissionRequest } from "@agentclientprotocol/sdk/unstable";
 
 suite("Permission Request Tests", () => {
   let client: ACPClient;

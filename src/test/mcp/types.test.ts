@@ -7,7 +7,7 @@ import {
   type RawMcpServerConfig,
   type RawMcpConfig,
 } from "../../mcp/types";
-import type { McpServer } from "@agentclientprotocol/sdk";
+import type { McpServer } from "@agentclientprotocol/sdk/unstable";
 
 suite("MCP Types", () => {
   suite("toMcpServerStdio", () => {
