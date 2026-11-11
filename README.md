@@ -100,6 +100,13 @@ The extension automatically detects installed agents by checking your system's `
 | `vscode-acp-chat.maxSessionsPerAgent`        | `number`   | `300`   | Maximum number of persisted sessions to keep per agent (keeps the newest).                                                                                                                                          |
 | `vscode-acp-chat.autoApprovePermissionKinds` | `string[]` | `[]`    | Tool kinds (`read`, `edit`, `delete`, `move`, `search`, `execute`, `think`, `fetch`, `switch_mode`, `other`) that are automatically approved without a permission dialog. An empty array asks for every permission. |
 
+### Process Isolation Modes
+
+By default, an agent process instance is shared across multiple sessions (`1-n`), maximizing memory efficiency. You can configure process isolation in `customAgents`:
+
+- `"shared"` (default): A single agent process instance is shared across all sessions.
+- `"isolated"`: Each session tree (a root session and its forks) runs in a dedicated agent process instance (`1-1`). Useful for agents that maintain local workspace locks or internal state unsuitable for concurrency.
+
 ### Desktop Notifications
 
 Enable `vscode-acp-chat.desktopNotifications.enabled` in your user settings to receive native desktop notifications. It is disabled by default. Notifications identify the agent and conversation when a response finishes or fails, or the agent requests approval or additional input. Cancelled responses and automatically approved tool calls do not send notifications.

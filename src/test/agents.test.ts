@@ -6,6 +6,7 @@ import {
   getAgentsWithStatus,
   getMissingBuiltinAgents,
   getNpmInstallCommand,
+  normalizeProcessMode,
 } from "../acp/agents";
 import { validateAgent } from "../acp/agent-validator";
 
@@ -52,6 +53,12 @@ suite("agents", () => {
       assert.ok(qoderCn, "qoder-cn agent should exist");
       assert.strictEqual(qoderCn?.command, "qodercn");
       assert.deepStrictEqual(qoderCn?.args, ["--acp"]);
+    });
+
+    test("should configure codebuddy with processMode isolated by default", () => {
+      const codebuddy = AGENTS.find((a) => a.id === "codebuddy");
+      assert.ok(codebuddy, "codebuddy agent should exist");
+      assert.strictEqual(codebuddy?.processMode, "isolated");
     });
   });
 
@@ -178,6 +185,16 @@ suite("agents", () => {
         args: [],
       });
       assert.strictEqual(result.valid, false);
+    });
+  });
+
+  suite("normalizeProcessMode", () => {
+    test("should return isolated only when explicitly set to isolated", () => {
+      assert.strictEqual(normalizeProcessMode("isolated"), "isolated");
+      assert.strictEqual(normalizeProcessMode("shared"), "shared");
+      assert.strictEqual(normalizeProcessMode(undefined), "shared");
+      assert.strictEqual(normalizeProcessMode("unknown"), "shared");
+      assert.strictEqual(normalizeProcessMode(null), "shared");
     });
   });
 });

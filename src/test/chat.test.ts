@@ -1002,20 +1002,28 @@ suite("ChatViewProvider", () => {
       const messages: any[] = [];
       (provider as any).postMessage = (msg: any) => messages.push(msg);
 
-      await (provider as any).handleSessionUpdate("test-agent", {
-        sessionId: "test",
-        update: {
-          sessionUpdate: "agent_message_chunk",
-          content: { type: "text", text: "Hello" },
-        },
-      });
-      await (provider as any).handleSessionUpdate("test-agent", {
-        sessionId: "test",
-        update: {
-          sessionUpdate: "agent_thought_chunk",
-          content: { type: "text", text: "Thinking" },
-        },
-      });
+      await (provider as any).handleSessionUpdate(
+        "test-agent",
+        acpClient as any,
+        {
+          sessionId: "test",
+          update: {
+            sessionUpdate: "agent_message_chunk",
+            content: { type: "text", text: "Hello" },
+          },
+        }
+      );
+      await (provider as any).handleSessionUpdate(
+        "test-agent",
+        acpClient as any,
+        {
+          sessionId: "test",
+          update: {
+            sessionUpdate: "agent_thought_chunk",
+            content: { type: "text", text: "Thinking" },
+          },
+        }
+      );
 
       const streamChunk = messages.find((m) => m.type === "streamChunk");
       const thoughtChunk = messages.find((m) => m.type === "thoughtChunk");
@@ -1033,22 +1041,30 @@ suite("ChatViewProvider", () => {
       const messages: any[] = [];
       (provider as any).postMessage = (msg: any) => messages.push(msg);
 
-      await (provider as any).handleSessionUpdate("test-agent", {
-        sessionId: "test",
-        update: {
-          sessionUpdate: "agent_message_chunk",
-          messageId: "msg_main_1",
-          content: { type: "text", text: "Hello" },
-        },
-      });
-      await (provider as any).handleSessionUpdate("test-agent", {
-        sessionId: "test",
-        update: {
-          sessionUpdate: "agent_thought_chunk",
-          messageId: "msg_sub_2",
-          content: { type: "text", text: "Thinking" },
-        },
-      });
+      await (provider as any).handleSessionUpdate(
+        "test-agent",
+        acpClient as any,
+        {
+          sessionId: "test",
+          update: {
+            sessionUpdate: "agent_message_chunk",
+            messageId: "msg_main_1",
+            content: { type: "text", text: "Hello" },
+          },
+        }
+      );
+      await (provider as any).handleSessionUpdate(
+        "test-agent",
+        acpClient as any,
+        {
+          sessionId: "test",
+          update: {
+            sessionUpdate: "agent_thought_chunk",
+            messageId: "msg_sub_2",
+            content: { type: "text", text: "Thinking" },
+          },
+        }
+      );
 
       const streamChunk = messages.find((m) => m.type === "streamChunk");
       const thoughtChunk = messages.find((m) => m.type === "thoughtChunk");
@@ -1066,13 +1082,17 @@ suite("ChatViewProvider", () => {
       const messages: any[] = [];
       (provider as any).postMessage = (msg: any) => messages.push(msg);
 
-      await (provider as any).handleSessionUpdate("test-agent", {
-        sessionId: "test",
-        update: {
-          sessionUpdate: "agent_message_chunk",
-          content: { type: "text", text: "Hello" },
-        },
-      });
+      await (provider as any).handleSessionUpdate(
+        "test-agent",
+        acpClient as any,
+        {
+          sessionId: "test",
+          update: {
+            sessionUpdate: "agent_message_chunk",
+            content: { type: "text", text: "Hello" },
+          },
+        }
+      );
 
       const streamChunk = messages.find((m) => m.type === "streamChunk");
       assert.strictEqual(streamChunk?.messageId, null);
@@ -1097,13 +1117,17 @@ suite("ChatViewProvider", () => {
         { content: "Step 1", priority: "high", status: "pending" },
       ];
 
-      await (provider as any).handleSessionUpdate("test-agent", {
-        sessionId: "test",
-        update: {
-          sessionUpdate: "plan_update",
-          plan: { type: "items", planId: "p1", entries },
-        },
-      });
+      await (provider as any).handleSessionUpdate(
+        "test-agent",
+        acpClient as any,
+        {
+          sessionId: "test",
+          update: {
+            sessionUpdate: "plan_update",
+            plan: { type: "items", planId: "p1", entries },
+          },
+        }
+      );
 
       const planMsg = messages.find((m) => m.type === "plan");
       assert.ok(planMsg, "expected a plan message");
@@ -1118,20 +1142,28 @@ suite("ChatViewProvider", () => {
         { content: "New", priority: "medium", status: "in_progress" },
       ];
 
-      await (provider as any).handleSessionUpdate("test-agent", {
-        sessionId: "test",
-        update: {
-          sessionUpdate: "plan_update",
-          plan: { type: "items", planId: "p1", entries: first },
-        },
-      });
-      await (provider as any).handleSessionUpdate("test-agent", {
-        sessionId: "test",
-        update: {
-          sessionUpdate: "plan_update",
-          plan: { type: "items", planId: "p1", entries: second },
-        },
-      });
+      await (provider as any).handleSessionUpdate(
+        "test-agent",
+        acpClient as any,
+        {
+          sessionId: "test",
+          update: {
+            sessionUpdate: "plan_update",
+            plan: { type: "items", planId: "p1", entries: first },
+          },
+        }
+      );
+      await (provider as any).handleSessionUpdate(
+        "test-agent",
+        acpClient as any,
+        {
+          sessionId: "test",
+          update: {
+            sessionUpdate: "plan_update",
+            plan: { type: "items", planId: "p1", entries: second },
+          },
+        }
+      );
 
       const planMessages = messages.filter((m) => m.type === "plan");
       assert.strictEqual(planMessages.length, 2);
@@ -1157,17 +1189,21 @@ suite("ChatViewProvider", () => {
       }
 
       try {
-        await (provider as any).handleSessionUpdate("test-agent", {
-          sessionId: "test",
-          update: {
-            sessionUpdate: "plan_update",
-            plan: {
-              type: "markdown",
-              planId: "p2",
-              content: "# Plan\n- task",
+        await (provider as any).handleSessionUpdate(
+          "test-agent",
+          acpClient as any,
+          {
+            sessionId: "test",
+            update: {
+              sessionUpdate: "plan_update",
+              plan: {
+                type: "markdown",
+                planId: "p2",
+                content: "# Plan\n- task",
+              },
             },
-          },
-        });
+          }
+        );
       } finally {
         if (canSpyWarn) {
           Object.defineProperty(console, "warn", {
@@ -1198,13 +1234,17 @@ suite("ChatViewProvider", () => {
       }
 
       try {
-        await (provider as any).handleSessionUpdate("test-agent", {
-          sessionId: "test",
-          update: {
-            sessionUpdate: "plan_update",
-            plan: { type: "file", planId: "p3", uri: "file:///tmp/plan.md" },
-          },
-        });
+        await (provider as any).handleSessionUpdate(
+          "test-agent",
+          acpClient as any,
+          {
+            sessionId: "test",
+            update: {
+              sessionUpdate: "plan_update",
+              plan: { type: "file", planId: "p3", uri: "file:///tmp/plan.md" },
+            },
+          }
+        );
       } finally {
         if (canSpyWarn) {
           Object.defineProperty(console, "warn", {
@@ -1227,18 +1267,26 @@ suite("ChatViewProvider", () => {
         { content: "Step 1", priority: "high", status: "pending" },
       ];
 
-      await (provider as any).handleSessionUpdate("test-agent", {
-        sessionId: "test",
-        update: {
-          sessionUpdate: "plan_update",
-          plan: { type: "items", planId: "p1", entries },
-        },
-      });
+      await (provider as any).handleSessionUpdate(
+        "test-agent",
+        acpClient as any,
+        {
+          sessionId: "test",
+          update: {
+            sessionUpdate: "plan_update",
+            plan: { type: "items", planId: "p1", entries },
+          },
+        }
+      );
       messages.length = 0;
-      await (provider as any).handleSessionUpdate("test-agent", {
-        sessionId: "test",
-        update: { sessionUpdate: "plan_removed", planId: "p1" },
-      });
+      await (provider as any).handleSessionUpdate(
+        "test-agent",
+        acpClient as any,
+        {
+          sessionId: "test",
+          update: { sessionUpdate: "plan_removed", planId: "p1" },
+        }
+      );
 
       const planComplete = messages.find((m) => m.type === "planComplete");
       assert.ok(planComplete, "expected a planComplete message");
@@ -1252,25 +1300,37 @@ suite("ChatViewProvider", () => {
         { content: "Second", priority: "medium", status: "in_progress" },
       ];
 
-      await (provider as any).handleSessionUpdate("test-agent", {
-        sessionId: "test",
-        update: {
-          sessionUpdate: "plan_update",
-          plan: { type: "items", planId: "p1", entries: first },
-        },
-      });
-      await (provider as any).handleSessionUpdate("test-agent", {
-        sessionId: "test",
-        update: {
-          sessionUpdate: "plan_update",
-          plan: { type: "items", planId: "p2", entries: second },
-        },
-      });
+      await (provider as any).handleSessionUpdate(
+        "test-agent",
+        acpClient as any,
+        {
+          sessionId: "test",
+          update: {
+            sessionUpdate: "plan_update",
+            plan: { type: "items", planId: "p1", entries: first },
+          },
+        }
+      );
+      await (provider as any).handleSessionUpdate(
+        "test-agent",
+        acpClient as any,
+        {
+          sessionId: "test",
+          update: {
+            sessionUpdate: "plan_update",
+            plan: { type: "items", planId: "p2", entries: second },
+          },
+        }
+      );
       messages.length = 0;
-      await (provider as any).handleSessionUpdate("test-agent", {
-        sessionId: "test",
-        update: { sessionUpdate: "plan_removed", planId: "p2" },
-      });
+      await (provider as any).handleSessionUpdate(
+        "test-agent",
+        acpClient as any,
+        {
+          sessionId: "test",
+          update: { sessionUpdate: "plan_removed", planId: "p2" },
+        }
+      );
 
       const fallback = messages.find((m) => m.type === "plan");
       assert.ok(fallback, "expected a fallback plan message");
@@ -1288,18 +1348,26 @@ suite("ChatViewProvider", () => {
         { content: "Step 1", priority: "high", status: "pending" },
       ];
 
-      await (provider as any).handleSessionUpdate("test-agent", {
-        sessionId: "test",
-        update: {
-          sessionUpdate: "plan_update",
-          plan: { type: "items", planId: "p1", entries },
-        },
-      });
+      await (provider as any).handleSessionUpdate(
+        "test-agent",
+        acpClient as any,
+        {
+          sessionId: "test",
+          update: {
+            sessionUpdate: "plan_update",
+            plan: { type: "items", planId: "p1", entries },
+          },
+        }
+      );
       messages.length = 0;
-      await (provider as any).handleSessionUpdate("test-agent", {
-        sessionId: "test",
-        update: { sessionUpdate: "plan_removed", planId: "p-unknown" },
-      });
+      await (provider as any).handleSessionUpdate(
+        "test-agent",
+        acpClient as any,
+        {
+          sessionId: "test",
+          update: { sessionUpdate: "plan_removed", planId: "p-unknown" },
+        }
+      );
 
       assert.strictEqual(messages.filter((m) => m.type === "plan").length, 0);
       assert.strictEqual(
@@ -1319,24 +1387,28 @@ suite("ChatViewProvider", () => {
       const messages: any[] = [];
       (provider as any).postMessage = (msg: any) => messages.push(msg);
 
-      await (provider as any).handleSessionUpdate("test-agent", {
-        sessionId: "test",
-        update: {
-          sessionUpdate: "tool_call",
-          toolCallId: "file-change-1",
-          title: "Editing files",
-          kind: "edit",
-          status: "completed",
-          content: [
-            {
-              type: "diff",
-              path: "/test/project/NewFile.kt",
-              oldText: null,
-              newText: "class NewFile\n",
-            },
-          ],
-        },
-      });
+      await (provider as any).handleSessionUpdate(
+        "test-agent",
+        acpClient as any,
+        {
+          sessionId: "test",
+          update: {
+            sessionUpdate: "tool_call",
+            toolCallId: "file-change-1",
+            title: "Editing files",
+            kind: "edit",
+            status: "completed",
+            content: [
+              {
+                type: "diff",
+                path: "/test/project/NewFile.kt",
+                oldText: null,
+                newText: "class NewFile\n",
+              },
+            ],
+          },
+        }
+      );
 
       const complete = messages.find((m) => m.type === "toolCallComplete");
       assert.ok(complete, "completed tool_call should finalize the tool");
@@ -1368,16 +1440,20 @@ suite("ChatViewProvider", () => {
       const messages: any[] = [];
       (provider as any).postMessage = (msg: any) => messages.push(msg);
 
-      await (provider as any).handleSessionUpdate("test-agent", {
-        sessionId: "test",
-        update: {
-          sessionUpdate: "tool_call",
-          toolCallId: "file-change-failed",
-          title: "Editing files",
-          kind: "edit",
-          status: "failed",
-        },
-      });
+      await (provider as any).handleSessionUpdate(
+        "test-agent",
+        acpClient as any,
+        {
+          sessionId: "test",
+          update: {
+            sessionUpdate: "tool_call",
+            toolCallId: "file-change-failed",
+            title: "Editing files",
+            kind: "edit",
+            status: "failed",
+          },
+        }
+      );
 
       const complete = messages.find((m) => m.type === "toolCallComplete");
       assert.ok(complete, "failed tool_call should finalize the tool");
@@ -1401,24 +1477,28 @@ suite("ChatViewProvider", () => {
       const messages: any[] = [];
       (provider as any).postMessage = (msg: any) => messages.push(msg);
 
-      await (provider as any).handleSessionUpdate("test-agent", {
-        sessionId: "test",
-        update: {
-          sessionUpdate: "tool_call_update",
-          toolCallId: "command-text-output",
-          title: "run command",
-          kind: "execute",
-          status: "completed",
-          rawInput: {
-            command: "ls",
-            cwd: "/test/project",
+      await (provider as any).handleSessionUpdate(
+        "test-agent",
+        acpClient as any,
+        {
+          sessionId: "test",
+          update: {
+            sessionUpdate: "tool_call_update",
+            toolCallId: "command-text-output",
+            title: "run command",
+            kind: "execute",
+            status: "completed",
+            rawInput: {
+              command: "ls",
+              cwd: "/test/project",
+            },
+            rawOutput: {
+              type: "text",
+              text: "Exited with code 0. Final output:\nschema.json\n",
+            },
           },
-          rawOutput: {
-            type: "text",
-            text: "Exited with code 0. Final output:\nschema.json\n",
-          },
-        },
-      });
+        }
+      );
 
       const complete = messages.find((m) => m.type === "toolCallComplete");
       assert.ok(complete, "command should complete");
@@ -1438,20 +1518,24 @@ suite("ChatViewProvider", () => {
       const messages: any[] = [];
       (provider as any).postMessage = (msg: any) => messages.push(msg);
 
-      await (provider as any).handleSessionUpdate("test-agent", {
-        sessionId: "test",
-        update: {
-          sessionUpdate: "tool_call_update",
-          toolCallId: "command-string-output",
-          title: "run command",
-          kind: "execute",
-          status: "completed",
-          rawInput: {
-            command: "echo hello",
+      await (provider as any).handleSessionUpdate(
+        "test-agent",
+        acpClient as any,
+        {
+          sessionId: "test",
+          update: {
+            sessionUpdate: "tool_call_update",
+            toolCallId: "command-string-output",
+            title: "run command",
+            kind: "execute",
+            status: "completed",
+            rawInput: {
+              command: "echo hello",
+            },
+            rawOutput: "hello\n",
           },
-          rawOutput: "hello\n",
-        },
-      });
+        }
+      );
 
       const complete = messages.find((m) => m.type === "toolCallComplete");
       assert.ok(complete, "command should complete");
@@ -1468,27 +1552,31 @@ suite("ChatViewProvider", () => {
       const messages: any[] = [];
       (provider as any).postMessage = (msg: any) => messages.push(msg);
 
-      await (provider as any).handleSessionUpdate("test-agent", {
-        sessionId: "test",
-        update: {
-          sessionUpdate: "tool_call_update",
-          toolCallId: "command-kv-fallback",
-          title: "run command",
-          kind: "execute",
-          status: "completed",
-          rawInput: {
-            command: "test",
-            cwd: "/test/project",
-          },
-          rawOutput: {
-            exit_code: 0,
-            metadata: {
-              runner: "opencode",
-              details: { retries: 1 },
+      await (provider as any).handleSessionUpdate(
+        "test-agent",
+        acpClient as any,
+        {
+          sessionId: "test",
+          update: {
+            sessionUpdate: "tool_call_update",
+            toolCallId: "command-kv-fallback",
+            title: "run command",
+            kind: "execute",
+            status: "completed",
+            rawInput: {
+              command: "test",
+              cwd: "/test/project",
+            },
+            rawOutput: {
+              exit_code: 0,
+              metadata: {
+                runner: "opencode",
+                details: { retries: 1 },
+              },
             },
           },
-        },
-      });
+        }
+      );
 
       const complete = messages.find((m) => m.type === "toolCallComplete");
       assert.ok(complete, "command should complete");
@@ -1508,38 +1596,46 @@ suite("ChatViewProvider", () => {
       const messages: any[] = [];
       (provider as any).postMessage = (msg: any) => messages.push(msg);
 
-      await (provider as any).handleSessionUpdate("test-agent", {
-        sessionId: "test",
-        update: {
-          sessionUpdate: "tool_call",
-          toolCallId: "command-formatted-output",
-          title: "git diff --check",
-          kind: "execute",
-          status: "in_progress",
-          content: [
-            {
-              type: "terminal",
-              terminalId: "command-formatted-output",
+      await (provider as any).handleSessionUpdate(
+        "test-agent",
+        acpClient as any,
+        {
+          sessionId: "test",
+          update: {
+            sessionUpdate: "tool_call",
+            toolCallId: "command-formatted-output",
+            title: "git diff --check",
+            kind: "execute",
+            status: "in_progress",
+            content: [
+              {
+                type: "terminal",
+                terminalId: "command-formatted-output",
+              },
+            ],
+            rawInput: {
+              command: "git diff --check",
+              cwd: "/test/project",
             },
-          ],
-          rawInput: {
-            command: "git diff --check",
-            cwd: "/test/project",
           },
-        },
-      });
-      await (provider as any).handleSessionUpdate("test-agent", {
-        sessionId: "test",
-        update: {
-          sessionUpdate: "tool_call_update",
-          toolCallId: "command-formatted-output",
-          status: "completed",
-          rawOutput: {
-            formatted_output: "Checked 2 files\n",
-            exit_code: 0,
+        }
+      );
+      await (provider as any).handleSessionUpdate(
+        "test-agent",
+        acpClient as any,
+        {
+          sessionId: "test",
+          update: {
+            sessionUpdate: "tool_call_update",
+            toolCallId: "command-formatted-output",
+            status: "completed",
+            rawOutput: {
+              formatted_output: "Checked 2 files\n",
+              exit_code: 0,
+            },
           },
-        },
-      });
+        }
+      );
 
       const complete = messages.find((m) => m.type === "toolCallComplete");
       assert.ok(complete, "command should complete");
@@ -1556,24 +1652,28 @@ suite("ChatViewProvider", () => {
       const messages: any[] = [];
       (provider as any).postMessage = (msg: any) => messages.push(msg);
 
-      await (provider as any).handleSessionUpdate("test-agent", {
-        sessionId: "test",
-        update: {
-          sessionUpdate: "tool_call_update",
-          toolCallId: "command-final-only",
-          title: "git status --short",
-          kind: "execute",
-          status: "completed",
-          rawInput: {
-            command: "git status --short",
-            cwd: "/test/project",
+      await (provider as any).handleSessionUpdate(
+        "test-agent",
+        acpClient as any,
+        {
+          sessionId: "test",
+          update: {
+            sessionUpdate: "tool_call_update",
+            toolCallId: "command-final-only",
+            title: "git status --short",
+            kind: "execute",
+            status: "completed",
+            rawInput: {
+              command: "git status --short",
+              cwd: "/test/project",
+            },
+            rawOutput: {
+              formatted_output: "M src/views/chat.ts\n",
+              exit_code: 0,
+            },
           },
-          rawOutput: {
-            formatted_output: "M src/views/chat.ts\n",
-            exit_code: 0,
-          },
-        },
-      });
+        }
+      );
 
       const complete = messages.find((m) => m.type === "toolCallComplete");
       assert.ok(complete, "final-only command should still render");
@@ -1605,25 +1705,33 @@ suite("ChatViewProvider", () => {
         },
       ];
 
-      await (provider as any).handleSessionUpdate("test-agent", {
-        sessionId: "test",
-        update: {
-          sessionUpdate: "tool_call",
-          toolCallId: "file-change-status-only",
-          title: "Editing files",
-          kind: "edit",
-          status: "in_progress",
-          content: diffContent,
-        },
-      });
-      await (provider as any).handleSessionUpdate("test-agent", {
-        sessionId: "test",
-        update: {
-          sessionUpdate: "tool_call_update",
-          toolCallId: "file-change-status-only",
-          status: "completed",
-        },
-      });
+      await (provider as any).handleSessionUpdate(
+        "test-agent",
+        acpClient as any,
+        {
+          sessionId: "test",
+          update: {
+            sessionUpdate: "tool_call",
+            toolCallId: "file-change-status-only",
+            title: "Editing files",
+            kind: "edit",
+            status: "in_progress",
+            content: diffContent,
+          },
+        }
+      );
+      await (provider as any).handleSessionUpdate(
+        "test-agent",
+        acpClient as any,
+        {
+          sessionId: "test",
+          update: {
+            sessionUpdate: "tool_call_update",
+            toolCallId: "file-change-status-only",
+            status: "completed",
+          },
+        }
+      );
 
       const complete = messages.find((m) => m.type === "toolCallComplete");
       assert.ok(complete, "status-only completion should finalize the tool");
@@ -1656,17 +1764,21 @@ suite("ChatViewProvider", () => {
         },
       ];
 
-      await (provider as any).handleSessionUpdate("test-agent", {
-        sessionId: "test",
-        update: {
-          sessionUpdate: "tool_call",
-          toolCallId: "live-write-no-final",
-          title: "Editing files",
-          kind: "edit",
-          status: "in_progress",
-          content: diffContent,
-        },
-      });
+      await (provider as any).handleSessionUpdate(
+        "test-agent",
+        acpClient as any,
+        {
+          sessionId: "test",
+          update: {
+            sessionUpdate: "tool_call",
+            toolCallId: "live-write-no-final",
+            title: "Editing files",
+            kind: "edit",
+            status: "in_progress",
+            content: diffContent,
+          },
+        }
+      );
 
       await (provider as any).finalizePendingToolCalls("end_turn");
 
@@ -1699,27 +1811,35 @@ suite("ChatViewProvider", () => {
       // The tool starts in session-a while session-b is active; its final
       // tool_call_update carries session-a, so completion must be posted to
       // session-a, never redirected to the active tab.
-      await (provider as any).handleSessionUpdate("test-agent", {
-        sessionId: "session-a",
-        update: {
-          sessionUpdate: "tool_call",
-          toolCallId: "owning-session-tool",
-          title: "Editing files",
-          kind: "edit",
-          status: "in_progress",
-        },
-      });
+      await (provider as any).handleSessionUpdate(
+        "test-agent",
+        acpClient as any,
+        {
+          sessionId: "session-a",
+          update: {
+            sessionUpdate: "tool_call",
+            toolCallId: "owning-session-tool",
+            title: "Editing files",
+            kind: "edit",
+            status: "in_progress",
+          },
+        }
+      );
 
       (provider as any).activeSessionId = "session-b";
 
-      await (provider as any).handleSessionUpdate("test-agent", {
-        sessionId: "session-a",
-        update: {
-          sessionUpdate: "tool_call_update",
-          toolCallId: "owning-session-tool",
-          status: "completed",
-        },
-      });
+      await (provider as any).handleSessionUpdate(
+        "test-agent",
+        acpClient as any,
+        {
+          sessionId: "session-a",
+          update: {
+            sessionUpdate: "tool_call_update",
+            toolCallId: "owning-session-tool",
+            status: "completed",
+          },
+        }
+      );
 
       const complete = messages.find((m) => m.type === "toolCallComplete");
       assert.ok(complete, "completed update should finalize the tool");
@@ -1745,16 +1865,20 @@ suite("ChatViewProvider", () => {
       const messages: any[] = [];
       (provider as any).postMessage = (msg: any) => messages.push(msg);
 
-      await (provider as any).handleSessionUpdate("test-agent", {
-        sessionId: "session-a",
-        update: {
-          sessionUpdate: "tool_call",
-          toolCallId: "synthesized-tool",
-          title: "Editing files",
-          kind: "edit",
-          status: "in_progress",
-        },
-      });
+      await (provider as any).handleSessionUpdate(
+        "test-agent",
+        acpClient as any,
+        {
+          sessionId: "session-a",
+          update: {
+            sessionUpdate: "tool_call",
+            toolCallId: "synthesized-tool",
+            title: "Editing files",
+            kind: "edit",
+            status: "in_progress",
+          },
+        }
+      );
 
       (provider as any).activeSessionId = "session-b";
 
@@ -1798,15 +1922,19 @@ suite("ChatViewProvider", () => {
       (acpClient as any).getSessionMetadata = (_sessionId: string) =>
         sessionMeta;
 
-      await (provider as any).handleSessionUpdate("test-agent", {
-        sessionId: "test",
-        update: {
-          sessionUpdate: "usage_update",
-          used: 5000,
-          size: 10000,
-          cost: { amount: 0.0012, currency: "USD" },
-        },
-      });
+      await (provider as any).handleSessionUpdate(
+        "test-agent",
+        acpClient as any,
+        {
+          sessionId: "test",
+          update: {
+            sessionUpdate: "usage_update",
+            used: 5000,
+            size: 10000,
+            cost: { amount: 0.0012, currency: "USD" },
+          },
+        }
+      );
 
       const usageMsg = messages.find((m) => m.type === "contextUsage");
       assert.ok(usageMsg, "contextUsage message should be sent");
@@ -1832,14 +1960,22 @@ suite("ChatViewProvider", () => {
         setCalled = true;
       };
 
-      await (provider as any).handleSessionUpdate("test-agent", {
-        sessionId: "test",
-        update: { sessionUpdate: "usage_update", used: 0, size: 0 },
-      });
-      await (provider as any).handleSessionUpdate("test-agent", {
-        sessionId: "test",
-        update: { sessionUpdate: "usage_update", used: 100 },
-      });
+      await (provider as any).handleSessionUpdate(
+        "test-agent",
+        acpClient as any,
+        {
+          sessionId: "test",
+          update: { sessionUpdate: "usage_update", used: 0, size: 0 },
+        }
+      );
+      await (provider as any).handleSessionUpdate(
+        "test-agent",
+        acpClient as any,
+        {
+          sessionId: "test",
+          update: { sessionUpdate: "usage_update", used: 100 },
+        }
+      );
 
       assert.strictEqual(
         setCalled,
@@ -1921,14 +2057,18 @@ suite("ChatViewProvider", () => {
     test("forwards compaction_update in_progress to webview", async () => {
       const { provider, messages } = createProviderWithCapture();
 
-      await (provider as any).handleSessionUpdate("test-agent", {
-        sessionId: "test",
-        update: {
-          sessionUpdate: "compaction_update",
-          compactionId: "c-1",
-          status: "in_progress",
-        },
-      });
+      await (provider as any).handleSessionUpdate(
+        "test-agent",
+        acpClient as any,
+        {
+          sessionId: "test",
+          update: {
+            sessionUpdate: "compaction_update",
+            compactionId: "c-1",
+            status: "in_progress",
+          },
+        }
+      );
 
       const msg = messages.find((m) => m.type === "compactionUpdate");
       assert.ok(msg, "compactionUpdate message should be posted");
@@ -1941,41 +2081,57 @@ suite("ChatViewProvider", () => {
     test("preserves summary patch semantics (omitted / null / replace)", async () => {
       const { provider, messages } = createProviderWithCapture();
 
-      await (provider as any).handleSessionUpdate("test-agent", {
-        sessionId: "test",
-        update: {
-          sessionUpdate: "compaction_update",
-          compactionId: "c-1",
-          status: "in_progress",
-        },
-      });
-      await (provider as any).handleSessionUpdate("test-agent", {
-        sessionId: "test",
-        update: {
-          sessionUpdate: "compaction_update",
-          compactionId: "c-1",
-          status: "completed",
-          summary: [{ type: "text", text: "kept" }],
-        },
-      });
-      await (provider as any).handleSessionUpdate("test-agent", {
-        sessionId: "test",
-        update: {
-          sessionUpdate: "compaction_update",
-          compactionId: "c-1",
-          status: "completed",
-          summary: null,
-        },
-      });
-      await (provider as any).handleSessionUpdate("test-agent", {
-        sessionId: "test",
-        update: {
-          sessionUpdate: "compaction_update",
-          compactionId: "c-1",
-          status: "completed",
-          summary: [],
-        },
-      });
+      await (provider as any).handleSessionUpdate(
+        "test-agent",
+        acpClient as any,
+        {
+          sessionId: "test",
+          update: {
+            sessionUpdate: "compaction_update",
+            compactionId: "c-1",
+            status: "in_progress",
+          },
+        }
+      );
+      await (provider as any).handleSessionUpdate(
+        "test-agent",
+        acpClient as any,
+        {
+          sessionId: "test",
+          update: {
+            sessionUpdate: "compaction_update",
+            compactionId: "c-1",
+            status: "completed",
+            summary: [{ type: "text", text: "kept" }],
+          },
+        }
+      );
+      await (provider as any).handleSessionUpdate(
+        "test-agent",
+        acpClient as any,
+        {
+          sessionId: "test",
+          update: {
+            sessionUpdate: "compaction_update",
+            compactionId: "c-1",
+            status: "completed",
+            summary: null,
+          },
+        }
+      );
+      await (provider as any).handleSessionUpdate(
+        "test-agent",
+        acpClient as any,
+        {
+          sessionId: "test",
+          update: {
+            sessionUpdate: "compaction_update",
+            compactionId: "c-1",
+            status: "completed",
+            summary: [],
+          },
+        }
+      );
 
       const msgs = messages.filter((m) => m.type === "compactionUpdate");
       assert.strictEqual(msgs.length, 4);
@@ -1992,19 +2148,23 @@ suite("ChatViewProvider", () => {
     test("extracts only text blocks from replacement summary", async () => {
       const { provider, messages } = createProviderWithCapture();
 
-      await (provider as any).handleSessionUpdate("test-agent", {
-        sessionId: "test",
-        update: {
-          sessionUpdate: "compaction_update",
-          compactionId: "c-1",
-          status: "completed",
-          summary: [
-            { type: "text", text: "part one" },
-            { type: "image", data: "aGk=", mimeType: "image/png" },
-            { type: "text", text: "part two" },
-          ],
-        },
-      });
+      await (provider as any).handleSessionUpdate(
+        "test-agent",
+        acpClient as any,
+        {
+          sessionId: "test",
+          update: {
+            sessionUpdate: "compaction_update",
+            compactionId: "c-1",
+            status: "completed",
+            summary: [
+              { type: "text", text: "part one" },
+              { type: "image", data: "aGk=", mimeType: "image/png" },
+              { type: "text", text: "part two" },
+            ],
+          },
+        }
+      );
 
       const msg = messages.find((m) => m.type === "compactionUpdate");
       assert.ok(msg);
@@ -2014,15 +2174,19 @@ suite("ChatViewProvider", () => {
     test("forwards failed status with error", async () => {
       const { provider, messages } = createProviderWithCapture();
 
-      await (provider as any).handleSessionUpdate("test-agent", {
-        sessionId: "test",
-        update: {
-          sessionUpdate: "compaction_update",
-          compactionId: "c-1",
-          status: "failed",
-          error: "context too large",
-        },
-      });
+      await (provider as any).handleSessionUpdate(
+        "test-agent",
+        acpClient as any,
+        {
+          sessionId: "test",
+          update: {
+            sessionUpdate: "compaction_update",
+            compactionId: "c-1",
+            status: "failed",
+            error: "context too large",
+          },
+        }
+      );
 
       const msg = messages.find((m) => m.type === "compactionUpdate");
       assert.ok(msg);
@@ -2033,30 +2197,42 @@ suite("ChatViewProvider", () => {
     test("forwards text compaction_summary_chunk and drops non-text", async () => {
       const { provider, messages } = createProviderWithCapture();
 
-      await (provider as any).handleSessionUpdate("test-agent", {
-        sessionId: "test",
-        update: {
-          sessionUpdate: "compaction_summary_chunk",
-          compactionId: "c-1",
-          content: { type: "text", text: "chunk one " },
-        },
-      });
-      await (provider as any).handleSessionUpdate("test-agent", {
-        sessionId: "test",
-        update: {
-          sessionUpdate: "compaction_summary_chunk",
-          compactionId: "c-1",
-          content: { type: "image", data: "aGk=", mimeType: "image/png" },
-        },
-      });
-      await (provider as any).handleSessionUpdate("test-agent", {
-        sessionId: "test",
-        update: {
-          sessionUpdate: "compaction_summary_chunk",
-          compactionId: "c-1",
-          content: { type: "text", text: "chunk two" },
-        },
-      });
+      await (provider as any).handleSessionUpdate(
+        "test-agent",
+        acpClient as any,
+        {
+          sessionId: "test",
+          update: {
+            sessionUpdate: "compaction_summary_chunk",
+            compactionId: "c-1",
+            content: { type: "text", text: "chunk one " },
+          },
+        }
+      );
+      await (provider as any).handleSessionUpdate(
+        "test-agent",
+        acpClient as any,
+        {
+          sessionId: "test",
+          update: {
+            sessionUpdate: "compaction_summary_chunk",
+            compactionId: "c-1",
+            content: { type: "image", data: "aGk=", mimeType: "image/png" },
+          },
+        }
+      );
+      await (provider as any).handleSessionUpdate(
+        "test-agent",
+        acpClient as any,
+        {
+          sessionId: "test",
+          update: {
+            sessionUpdate: "compaction_summary_chunk",
+            compactionId: "c-1",
+            content: { type: "text", text: "chunk two" },
+          },
+        }
+      );
 
       const chunks = messages.filter((m) => m.type === "compactionChunk");
       assert.strictEqual(chunks.length, 2, "non-text chunks are ignored");

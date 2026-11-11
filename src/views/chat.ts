@@ -236,8 +236,11 @@ export class ChatViewProvider
 
   private sessionUpdateNotifier = new AsyncSerialProcessor<{
     agentId: string;
+    client: ACPClient;
     notification: SessionNotification;
-  }>((item) => this.handleSessionUpdate(item.agentId, item.notification));
+  }>((item) =>
+    this.handleSessionUpdate(item.agentId, item.client, item.notification)
+  );
 
   private webviewPostNotifier = new AsyncSerialQueue();
 
@@ -278,7 +281,7 @@ export class ChatViewProvider
     // active agent's client up-front. Without it, helpers that lookup clients
     // via getExistingClient (metadata reads, mode/model changes) would no-op,
     // and close/fork paths would be treated as "agent not connected".
-    pool.getDefaultClient(provider.activeAgentId);
+    pool.getOrCreateSharedClient(provider.activeAgentId);
     provider.wireClientHandlers(clientOrPool, provider.activeAgentId);
     return provider;
   }
@@ -357,8 +360,9 @@ export class ChatViewProvider
     client.setOnStateChange((state) => {
       this.postMessage({ type: "connectionState", state, agentId });
       if (state === "disconnected" || state === "error") {
-        for (const [sid, tab] of this.openSessions.entries()) {
-          if (tab.agentId === agentId) {
+        const clientSessions = this.agentPool.getSessionsForClient(client);
+        for (const sid of clientSessions) {
+          if (this.openSessions.has(sid)) {
             this.postMessage({
               type: "streamEnd",
               stopReason: "error",
@@ -371,11 +375,11 @@ export class ChatViewProvider
     });
 
     client.setOnSessionUpdate((notification) => {
-      this.sessionUpdateNotifier.push({ agentId, notification });
+      this.sessionUpdateNotifier.push({ agentId, client, notification });
     });
 
     client.setOnStderr((text) => {
-      this.handleStderr(agentId, text);
+      this.handleStderr(agentId, client, text);
     });
 
     client.setOnReadTextFile(async (params) => {
@@ -752,13 +756,16 @@ export class ChatViewProvider
 
     const createPromise = (async (): Promise<SessionTab> => {
       const cwd = getWorkspaceRoot();
+      let boundSessionId = tempSessionId;
       try {
-        const client = await withTimeout(
-          this.agentPool.getClient(agentId, cwd),
+        const connectResult = await withTimeout(
+          this.agentPool.getSessionClient(agentId, cwd, tempSessionId),
           60000,
           `Agent "${agentId}" connection timed out after 60s`
         );
+        const client = connectResult.client;
         if (!this.openSessions.has(tempSessionId)) {
+          this.agentPool.releaseSession(agentId, tempSessionId);
           return tempSessionTab;
         }
 
@@ -780,11 +787,30 @@ export class ChatViewProvider
               // ignore
             }
           }
+          this.agentPool.releaseSession(agentId, tempSessionId);
           return tempSessionTab;
         }
 
+        this.agentPool.rebindSession(agentId, tempSessionId, sessionId);
+        boundSessionId = sessionId;
         this.agentPool.registerSession(agentId, sessionId);
+
+        // Guard: rebind and tab replacement window check
+        if (!this.openSessions.has(tempSessionId)) {
+          const caps = client.getAgentCapabilities();
+          if (caps?.sessionCapabilities?.close) {
+            try {
+              await client.closeSession({ sessionId });
+            } catch {
+              // ignore
+            }
+          }
+          this.agentPool.unregisterSession(agentId, sessionId);
+          return tempSessionTab;
+        }
+
         await this.sessionManager.recordSession(agentId, sessionId, cwd);
+        this.agentPool.markSessionLoadedOnClient(client, sessionId);
 
         // Read back the stored record to get the default title, ensuring
         // consistency with the session store even if the agent never sends
@@ -831,7 +857,11 @@ export class ChatViewProvider
 
         return realSessionTab;
       } catch (error) {
-        if (!this.openSessions.has(tempSessionId)) {
+        const tabGone =
+          !this.openSessions.has(tempSessionId) &&
+          !this.openSessions.has(boundSessionId);
+        if (tabGone) {
+          this.agentPool.releaseSession(agentId, boundSessionId);
           return tempSessionTab;
         }
         console.error("[Chat] Failed to create new session:", error);
@@ -928,7 +958,10 @@ export class ChatViewProvider
       throw new Error("Session is busy, please wait until it is idle");
     }
 
-    const client = this.agentPool.getExistingClient(agentId);
+    const client = this.agentPool.getSessionClientSync(
+      agentId,
+      originalSessionId
+    );
     if (!client) {
       throw new Error(`Agent "${agentId}" is not connected`);
     }
@@ -964,14 +997,37 @@ export class ChatViewProvider
     const forkPromise = (async (): Promise<SessionTab> => {
       const cwd = getWorkspaceRoot();
       try {
-        const forkClient = await withTimeout(
-          this.agentPool.getClient(agentId, cwd),
+        const connectResult = await withTimeout(
+          this.agentPool.getSessionClient(agentId, cwd, originalSessionId),
           60000,
           `Agent "${agentId}" connection timed out after 60s`
         );
+        const forkClient = connectResult.client;
 
         if (!this.openSessions.has(tempSessionId)) {
           return tempSessionTab;
+        }
+
+        if (connectResult.isFreshProcess) {
+          const caps = forkClient.getAgentCapabilities();
+          if (caps?.loadSession) {
+            try {
+              await this.loadSessionWithAuth(forkClient, agentId, {
+                sessionId: originalSessionId,
+                cwd,
+                additionalDirectories: getAdditionalDirectories(),
+              });
+              this.agentPool.markSessionLoadedOnClient(
+                forkClient,
+                originalSessionId
+              );
+            } catch (loadErr) {
+              console.warn(
+                `[Chat] Failed to restore parent session "${originalSessionId}" before fork:`,
+                loadErr
+              );
+            }
+          }
         }
 
         const response = await withTimeout(
@@ -998,7 +1054,26 @@ export class ChatViewProvider
           return tempSessionTab;
         }
 
-        this.agentPool.registerSession(agentId, newSessionId);
+        this.agentPool.registerSession(
+          agentId,
+          newSessionId,
+          originalSessionId
+        );
+        this.agentPool.markSessionLoadedOnClient(forkClient, newSessionId);
+
+        if (!this.openSessions.has(tempSessionId)) {
+          const forkCaps = forkClient.getAgentCapabilities();
+          if (forkCaps?.sessionCapabilities?.close) {
+            try {
+              await forkClient.closeSession({ sessionId: newSessionId });
+            } catch {
+              // ignore
+            }
+          }
+          this.agentPool.unregisterSession(agentId, newSessionId);
+          return tempSessionTab;
+        }
+
         await this.sessionManager.recordSession(
           agentId,
           newSessionId,
@@ -1147,7 +1222,7 @@ export class ChatViewProvider
     // The agent-side close/cancel is best-effort: if the agent's client is no
     // longer in the pool (connect failure, crash, idle teardown), skip the RPC
     // and let the local cleanup below finish — the tab must never get stuck.
-    const client = this.agentPool.getExistingClient(agentId);
+    const client = this.agentPool.getSessionClientSync(agentId, sessionId);
     if (client) {
       const caps = client.getAgentCapabilities();
       if (caps?.sessionCapabilities?.close) {
@@ -1296,12 +1371,14 @@ export class ChatViewProvider
       const cwd = getWorkspaceRoot();
       let client: import("../acp/client").ACPClient | null = null;
       try {
-        client = await withTimeout(
-          this.agentPool.getClient(targetAgentId, cwd),
+        const connectResult = await withTimeout(
+          this.agentPool.getSessionClient(targetAgentId, cwd, sessionId),
           60000,
           `Agent "${targetAgentId}" connection timed out after 60s`
         );
+        client = connectResult.client;
         if (!this.openSessions.has(sessionId)) {
+          this.agentPool.releaseSession(targetAgentId, sessionId);
           return;
         }
         await this.performSessionLoad({
@@ -1315,8 +1392,7 @@ export class ChatViewProvider
       } catch (error) {
         // getClient failure (timeout) is not handled by performSessionLoad
         if (!this.openSessions.has(sessionId)) {
-          if (client)
-            this.agentPool.unregisterSession(targetAgentId, sessionId);
+          this.agentPool.releaseSession(targetAgentId, sessionId);
           return;
         }
         console.error("[Chat] Failed to load history session:", error);
@@ -1354,7 +1430,7 @@ export class ChatViewProvider
     }
 
     // 2. Delete session on the agent side (if supported)
-    const client = this.agentPool.getExistingClient(agentId);
+    const client = this.agentPool.getSessionClientSync(agentId, sessionId);
     if (client && client.isConnected()) {
       const caps = client.getAgentCapabilities();
       if (caps?.sessionCapabilities?.delete) {
@@ -1517,6 +1593,7 @@ export class ChatViewProvider
       params;
 
     if (!this.openSessions.has(sessionId)) {
+      this.agentPool.releaseSession(agentId, sessionId);
       return;
     }
 
@@ -1543,6 +1620,7 @@ export class ChatViewProvider
         cwd,
         additionalDirectories: getAdditionalDirectories(),
       });
+      this.agentPool.markSessionLoadedOnClient(client, sessionId);
       await this.sessionUpdateNotifier.waitForIdle();
       this.flushUserMessageBuffer(sessionId);
 
@@ -1656,9 +1734,9 @@ export class ChatViewProvider
 
   public async handleSessionUpdate(
     agentId: string,
+    client: ACPClient,
     notification: SessionNotification
   ): Promise<void> {
-    const client = this.agentPool.getExistingClient(agentId);
     const sessionId = notification.sessionId;
     const update = notification.update;
     if (!sessionId) {
@@ -1825,7 +1903,7 @@ export class ChatViewProvider
     } else if (update.sessionUpdate === "plan_removed") {
       this.removePlan(agentId, sessionId, update.planId);
     } else if (update.sessionUpdate === "config_option_update") {
-      client?.updateSessionMetadataFromConfigOptions(
+      client.updateSessionMetadataFromConfigOptions(
         update.configOptions,
         sessionId
       );
@@ -1837,7 +1915,7 @@ export class ChatViewProvider
         typeof u.size === "number" &&
         u.size > 0
       ) {
-        client?.setLastUsageUpdate(
+        client.setLastUsageUpdate(
           {
             used: u.used,
             size: u.size,
@@ -1940,9 +2018,6 @@ export class ChatViewProvider
     images: string[] = [],
     mentions: Mention[] = []
   ): Promise<void> {
-    const cwd = getWorkspaceRoot();
-    const client = await this.agentPool.getClient(agentId, cwd);
-
     let activeSession = this.openSessions.get(sessionId);
     if (this.pendingSessionCreations.has(sessionId)) {
       try {
@@ -1962,6 +2037,38 @@ export class ChatViewProvider
     if (!activeSession || !this.openSessions.has(sessionId)) return;
     const resolvedSessionId = sessionId;
     if (!this.openSessions.has(resolvedSessionId)) return;
+
+    const cwd = getWorkspaceRoot();
+    const { client, isFreshProcess } = await this.agentPool.getSessionClient(
+      agentId,
+      cwd,
+      resolvedSessionId
+    );
+
+    const isSessionLoaded = this.agentPool.isSessionLoadedOnClient(
+      client,
+      resolvedSessionId
+    );
+    if (isFreshProcess || !isSessionLoaded) {
+      const caps = client.getAgentCapabilities();
+      if (caps?.loadSession) {
+        try {
+          await this.loadSessionWithAuth(client, agentId, {
+            sessionId: resolvedSessionId,
+            cwd,
+            additionalDirectories: getAdditionalDirectories(),
+          });
+          this.agentPool.markSessionLoadedOnClient(client, resolvedSessionId);
+          this.sendSessionMetadata(agentId, resolvedSessionId);
+          this.sendContextUsage(agentId, resolvedSessionId);
+        } catch (loadErr) {
+          console.warn(
+            `[Chat] Failed to restore session ${resolvedSessionId} on process:`,
+            loadErr
+          );
+        }
+      }
+    }
 
     // --- newSession handling ---
     const stored = await this.sessionManager.findSession(resolvedSessionId);
@@ -2072,7 +2179,7 @@ export class ChatViewProvider
   }
 
   public sendSessionMetadata(agentId: string, sessionId: string): void {
-    const client = this.agentPool.getExistingClient(agentId);
+    const client = this.agentPool.getSessionClientSync(agentId, sessionId);
     const metadata = client?.getSessionMetadata(sessionId);
 
     const prefs = this.getAgentPreferences(agentId);
@@ -2121,7 +2228,7 @@ export class ChatViewProvider
   }
 
   public sendContextUsage(agentId: string, sessionId: string): void {
-    const client = this.agentPool.getExistingClient(agentId);
+    const client = this.agentPool.getSessionClientSync(agentId, sessionId);
     const metadata = client?.getSessionMetadata(sessionId);
     const usage =
       metadata?.lastUsageUpdate || client?.getLastUsageUpdate(sessionId);
@@ -2140,7 +2247,7 @@ export class ChatViewProvider
     agentId: string,
     sessionId: string
   ): Promise<void> {
-    const client = this.agentPool.getExistingClient(agentId);
+    const client = this.agentPool.getSessionClientSync(agentId, sessionId);
     if (!client) return;
 
     const pref = this.getAgentPreferences(agentId);
@@ -2149,7 +2256,7 @@ export class ChatViewProvider
     // Restore mode
     if (pref.modeId && metadata?.modes) {
       const hasMode = metadata.modes.availableModes.some(
-        (m) => m.id === pref.modeId
+        (m: { id: string }) => m.id === pref.modeId
       );
       if (hasMode) {
         await client.setMode(pref.modeId, sessionId);
@@ -2159,7 +2266,7 @@ export class ChatViewProvider
     // Restore model
     if (pref.modelId && metadata?.models) {
       const hasModel = metadata.models.availableModels.some(
-        (m) => m.modelId === pref.modelId
+        (m: { modelId: string }) => m.modelId === pref.modelId
       );
       if (hasModel) {
         await client.setModel(pref.modelId, sessionId);
@@ -2170,7 +2277,10 @@ export class ChatViewProvider
     if (pref.configOptionValues && metadata?.genericConfigOptions) {
       for (const opt of metadata.genericConfigOptions) {
         const val = pref.configOptionValues[opt.id];
-        if (val && opt.options.some((o) => o.value === val)) {
+        if (
+          val &&
+          opt.options.some((o: { value: string }) => o.value === val)
+        ) {
           await client.setConfigOption(opt.id, val, sessionId);
         }
       }
@@ -2191,22 +2301,25 @@ export class ChatViewProvider
     agentId: string,
     sessionId: string
   ): Promise<void> {
-    const client = this.agentPool.getExistingClient(agentId);
+    const client = this.agentPool.getSessionClientSync(agentId, sessionId);
     if (!client) return;
 
     const models = client.getSessionMetadata(sessionId)?.models;
     if (!models || models.availableModels.length === 0) return;
 
     if (
-      models.availableModels.some((m) => m.modelId === models.currentModelId)
+      models.availableModels.some(
+        (m: { modelId: string }) => m.modelId === models.currentModelId
+      )
     ) {
       return;
     }
 
     const pref = this.getAgentPreferences(agentId);
     const target =
-      models.availableModels.find((m) => m.modelId === pref.modelId) ??
-      models.availableModels[0];
+      models.availableModels.find(
+        (m: { modelId: string }) => m.modelId === pref.modelId
+      ) ?? models.availableModels[0];
 
     try {
       await client.setModel(target.modelId, sessionId);
@@ -2222,7 +2335,7 @@ export class ChatViewProvider
     agentId: string,
     sessionId: string
   ): Set<string> {
-    const client = this.agentPool.getExistingClient(agentId);
+    const client = this.agentPool.getSessionClientSync(agentId, sessionId);
     const metadata = client?.getSessionMetadata(sessionId);
     const ids = new Set<string>();
     if (metadata?.genericConfigOptions) {
@@ -2240,7 +2353,7 @@ export class ChatViewProvider
     agentId: string,
     sessionId: string
   ): Promise<void> {
-    const client = this.agentPool.getExistingClient(agentId);
+    const client = this.agentPool.getSessionClientSync(agentId, sessionId);
     if (!client) return;
 
     const pref = this.getAgentPreferences(agentId);
@@ -2249,7 +2362,10 @@ export class ChatViewProvider
     if (saved && metadata?.genericConfigOptions) {
       for (const opt of metadata.genericConfigOptions) {
         const val = saved[opt.id];
-        if (val && opt.options.some((o) => o.value === val)) {
+        if (
+          val &&
+          opt.options.some((o: { value: string }) => o.value === val)
+        ) {
           await client.setConfigOption(opt.id, val, sessionId);
         }
       }
@@ -2261,7 +2377,7 @@ export class ChatViewProvider
     agentId: string,
     sessionId: string
   ): Promise<void> {
-    const client = this.agentPool.getExistingClient(agentId);
+    const client = this.agentPool.getSessionClientSync(agentId, sessionId);
     if (client) {
       try {
         await client.setMode(modeId, sessionId);
@@ -2281,7 +2397,7 @@ export class ChatViewProvider
     agentId: string,
     sessionId: string
   ): Promise<void> {
-    const client = this.agentPool.getExistingClient(agentId);
+    const client = this.agentPool.getSessionClientSync(agentId, sessionId);
     if (client) {
       try {
         await client.setModel(modelId, sessionId);
@@ -2303,7 +2419,7 @@ export class ChatViewProvider
     agentId: string,
     sessionId: string
   ): Promise<void> {
-    const client = this.agentPool.getExistingClient(agentId);
+    const client = this.agentPool.getSessionClientSync(agentId, sessionId);
     if (client) {
       try {
         await client.setConfigOption(configId, value, sessionId);
@@ -2372,7 +2488,7 @@ export class ChatViewProvider
     });
   }
 
-  private handleStderr(agentId: string, text: string): void {
+  private handleStderr(agentId: string, client: ACPClient, text: string): void {
     const trimmed = text.trim();
     if (!trimmed) return;
 
@@ -2383,8 +2499,7 @@ export class ChatViewProvider
       /syntaxerror/i.test(trimmed) ||
       /referenceerror/i.test(trimmed);
 
-    const client = this.agentPool.getExistingClient(agentId);
-    const isClientInError = client?.getState() === "error";
+    const isClientInError = client.getState() === "error";
 
     if (isFatalError || isClientInError) {
       const formattedText = trimmed.startsWith(`[${agentId}]`)

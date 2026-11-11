@@ -257,6 +257,15 @@
                 "additionalProperties": {
                   "type": "string"
                 }
+              },
+              "processMode": {
+                "type": "string",
+                "enum": [
+                  "shared",
+                  "isolated"
+                ],
+                "default": "shared",
+                "description": "Process isolation mode: 'shared' (1 agent process shared by multiple sessions, memory efficient) or 'isolated' (each root session tree spawns a dedicated agent process)."
               }
             }
           }

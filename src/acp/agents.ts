@@ -2,6 +2,16 @@ import * as vscode from "vscode";
 import { validateAgents, showValidationWarnings } from "./agent-validator";
 import { isCommandAvailable } from "../utils/bin-paths";
 
+export type AgentProcessMode = "shared" | "isolated";
+
+/**
+ * Normalizes process mode to either "shared" or "isolated".
+ * Defaults to "shared" if undefined or unrecognized.
+ */
+export function normalizeProcessMode(mode?: unknown): AgentProcessMode {
+  return mode === "isolated" ? "isolated" : "shared";
+}
+
 /**
  * Configuration for an agent executable.
  * Represents the structure needed to launch an AI agent via CLI.
@@ -18,6 +28,12 @@ export interface AgentConfig {
   homepage?: string;
   /** npm package name when the CLI can be installed globally via npm. */
   npmPackage?: string;
+  /**
+   * Process lifecycle mode:
+   * - "shared" (default): 1 agent process instance is shared across all sessions (1-n).
+   * - "isolated": each session tree runs in its own dedicated agent process instance (1-1).
+   */
+  processMode?: AgentProcessMode;
 }
 
 /**
@@ -155,6 +171,7 @@ export const AGENTS: AgentConfig[] = [
     description: "CodeBuddy AI pair programmer",
     homepage: "https://www.codebuddy.ai",
     npmPackage: "@tencent-ai/codebuddy-code",
+    processMode: "isolated",
   },
   {
     id: "qoder",
@@ -197,12 +214,22 @@ function getMergedAgents(): AgentConfig[] {
 
   const merged: AgentConfig[] = AGENTS.map((builtin) => {
     const custom = customAgents.find((c) => c.id === builtin.id);
-    return custom ?? builtin;
+    if (!custom) return builtin;
+    return {
+      ...builtin,
+      ...custom,
+      processMode: normalizeProcessMode(
+        custom.processMode ?? builtin.processMode
+      ),
+    };
   });
 
   for (const custom of customAgents) {
     if (!builtinIds.has(custom.id)) {
-      merged.push(custom);
+      merged.push({
+        ...custom,
+        processMode: normalizeProcessMode(custom.processMode),
+      });
     }
   }
 

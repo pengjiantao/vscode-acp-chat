@@ -1,42 +1,45 @@
 import * as assert from "assert";
 import { AgentPool } from "../acp/agent-pool";
 import { ACPClient } from "../acp/client";
+import { AgentConfig } from "../acp/agents";
 
+// Minimal mock ACPClient for testing pool lifecycle without spawning real processes
 class MockTestClient {
   public connected = false;
   public disposed = false;
-  public cancelCalled = false;
-  public closed = false;
+  public cancelCalls: string[] = [];
+  public closeSessionCalls: string[] = [];
+  public options: Record<string, string> = {};
 
-  isConnected() {
+  isConnected(): boolean {
     return this.connected;
   }
 
-  async connect(_cwd: string) {
+  async connect(_cwd: string): Promise<void> {
     this.connected = true;
   }
 
-  getAgentName() {
-    return "Mock Agent";
+  getState(): string {
+    return this.connected ? "connected" : "disconnected";
+  }
+
+  async cancel(sessionId: string): Promise<void> {
+    this.cancelCalls.push(sessionId);
   }
 
   getAgentCapabilities() {
     return {
       sessionCapabilities: {
-        close: {},
+        close: true,
       },
     };
   }
 
-  async cancel(_sessionId?: string) {
-    this.cancelCalled = true;
+  async closeSession(params: { sessionId: string }): Promise<void> {
+    this.closeSessionCalls.push(params.sessionId);
   }
 
-  async closeSession() {
-    this.closed = true;
-  }
-
-  dispose() {
+  dispose(): void {
     this.disposed = true;
     this.connected = false;
   }
@@ -44,15 +47,15 @@ class MockTestClient {
 
 suite("AgentPool Test Suite", () => {
   let pool: AgentPool;
-  let createdClients: Map<string, MockTestClient>;
+  let createdClients: MockTestClient[];
 
   setup(() => {
-    createdClients = new Map();
+    createdClients = [];
     pool = new AgentPool({
       idleTimeoutMs: 50, // Short timeout for testing
-      clientFactory: (config) => {
+      clientFactory: (_config) => {
         const client = new MockTestClient();
-        createdClients.set(config.id, client);
+        createdClients.push(client);
         return client as unknown as ACPClient;
       },
     });
@@ -62,18 +65,20 @@ suite("AgentPool Test Suite", () => {
     pool.dispose();
   });
 
-  test("creates and reuses client for the same agentId", async () => {
-    const client1 = await pool.getClient("agent-1", "/cwd");
-    const client2 = await pool.getClient("agent-1", "/cwd");
-    assert.strictEqual(client1, client2);
-    assert.strictEqual(createdClients.size, 1);
+  test("creates and reuses client for the same agentId in shared mode", async () => {
+    const res1 = await pool.getSessionClient("agent-1", "/cwd", "s1");
+    const res2 = await pool.getSessionClient("agent-1", "/cwd", "s2");
+    assert.strictEqual(res1.client, res2.client);
+    assert.strictEqual(res1.isFreshProcess, true);
+    assert.strictEqual(res2.isFreshProcess, false);
+    assert.strictEqual(createdClients.length, 1);
   });
 
   test("creates separate clients for different agentIds", async () => {
-    const client1 = await pool.getClient("agent-1", "/cwd");
-    const client2 = await pool.getClient("agent-2", "/cwd");
-    assert.notStrictEqual(client1, client2);
-    assert.strictEqual(createdClients.size, 2);
+    const res1 = await pool.getSessionClient("agent-1", "/cwd", "s1");
+    const res2 = await pool.getSessionClient("agent-2", "/cwd", "s2");
+    assert.notStrictEqual(res1.client, res2.client);
+    assert.strictEqual(createdClients.length, 2);
     assert.strictEqual(pool.getActiveAgentCount(), 2);
   });
 
@@ -83,145 +88,160 @@ suite("AgentPool Test Suite", () => {
       initializedAgents.push(agentId);
     });
 
-    await pool.getClient("agent-a", "/cwd");
-    await pool.getClient("agent-b", "/cwd");
-    await pool.getClient("agent-a", "/cwd"); // Already created, should not re-trigger
+    await pool.getSessionClient("agent-a", "/cwd", "s1");
+    await pool.getSessionClient("agent-b", "/cwd", "s2");
+    await pool.getSessionClient("agent-a", "/cwd", "s3"); // Already created, should not re-trigger
 
     assert.deepStrictEqual(initializedAgents, ["agent-a", "agent-b"]);
   });
 
-  test("session registration keeps agent alive and idle timeout cleans up when 0 sessions", async () => {
-    await pool.getClient("agent-1", "/cwd");
-    pool.registerSession("agent-1", "session-1");
-    pool.registerSession("agent-1", "session-2");
+  test("onDidChange fires on additions, removals and session count changes", async () => {
+    let changeCount = 0;
+    const unsub = pool.onDidChange(() => {
+      changeCount++;
+    });
 
-    assert.strictEqual(pool.getActiveAgentCount(), 1);
+    await pool.getSessionClient("agent-1", "/cwd", "s1");
+    assert.ok(changeCount > 0, "should fire on client creation");
 
-    // Unregister session-1 -> still 1 session remaining
-    pool.unregisterSession("agent-1", "session-1");
-    await new Promise((r) => setTimeout(r, 70));
-    assert.strictEqual(pool.getActiveAgentCount(), 1);
+    const previousCount = changeCount;
+    pool.registerSession("agent-1", "s1");
+    assert.strictEqual(
+      changeCount,
+      previousCount + 1,
+      "should fire on registerSession"
+    );
 
-    // Unregister session-2 -> 0 sessions remaining -> idle timer fires
-    pool.unregisterSession("agent-1", "session-2");
-    await new Promise((r) => setTimeout(r, 70));
-    assert.strictEqual(pool.getActiveAgentCount(), 0);
+    pool.unregisterSession("agent-1", "s1");
+    assert.strictEqual(
+      changeCount,
+      previousCount + 2,
+      "should fire on unregisterSession"
+    );
+
+    unsub();
+    pool.registerSession("agent-1", "s2");
+    assert.strictEqual(
+      changeCount,
+      previousCount + 2,
+      "should not fire after unsubscribe"
+    );
   });
 
-  test("re-registering a session before idle timeout cancels teardown", async () => {
-    await pool.getClient("agent-1", "/cwd");
-    pool.registerSession("agent-1", "session-1");
-    pool.unregisterSession("agent-1", "session-1");
+  test("idle teardown disposes shared client when 0 sessions remain after timeout", async () => {
+    await pool.getSessionClient("agent-1", "/cwd", "s1");
+    pool.registerSession("agent-1", "s1");
 
-    // Before 50ms expires, re-register
-    await new Promise((r) => setTimeout(r, 20));
-    pool.registerSession("agent-1", "session-2");
+    assert.strictEqual(pool.getActiveAgentCount(), 1);
+
+    pool.unregisterSession("agent-1", "s1");
+
+    // Client should still be active immediately after unregister (before timeout)
+    assert.strictEqual(pool.getActiveAgentCount(), 1);
+    assert.strictEqual(createdClients[0].disposed, false);
+
+    // Wait for idle timeout (50ms) + margin
+    await new Promise((resolve) => setTimeout(resolve, 80));
+
+    assert.strictEqual(pool.getActiveAgentCount(), 0);
+    assert.strictEqual(createdClients[0].disposed, true);
+  });
+
+  test("adding a session cancels pending idle teardown", async () => {
+    await pool.getSessionClient("agent-1", "/cwd", "s1");
+    pool.registerSession("agent-1", "s1");
+    pool.unregisterSession("agent-1", "s1");
+
+    // Re-register before timeout fires
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    pool.registerSession("agent-1", "s2");
 
     // Wait past the original 50ms timeout
-    await new Promise((r) => setTimeout(r, 50));
+    await new Promise((resolve) => setTimeout(resolve, 60));
+
+    // Agent should NOT be disposed
     assert.strictEqual(pool.getActiveAgentCount(), 1);
+    assert.strictEqual(createdClients[0].disposed, false);
   });
 
-  test("cancelSession delegates to client cancel", async () => {
-    const client = (await pool.getClient(
-      "agent-1",
-      "/cwd"
-    )) as unknown as MockTestClient;
-    await pool.cancelSession("agent-1", "session-1");
-    assert.strictEqual(client.cancelCalled, true);
+  test("cancelSession forwards cancel to connected client", async () => {
+    await pool.getSessionClient("agent-1", "/cwd", "s1");
+    await pool.cancelSession("agent-1", "s1");
+    assert.deepStrictEqual(createdClients[0].cancelCalls, ["s1"]);
   });
 
-  test("dispose cleans up all clients", async () => {
-    await pool.getClient("agent-1", "/cwd");
-    await pool.getClient("agent-2", "/cwd");
+  test("closeSession forwards close to connected client", async () => {
+    await pool.getSessionClient("agent-1", "/cwd", "s1");
+    await pool.closeSession("agent-1", "s1");
+    assert.deepStrictEqual(createdClients[0].closeSessionCalls, ["s1"]);
+  });
+
+  test("dispose cleans up all clients and timers", async () => {
+    await pool.getSessionClient("agent-1", "/cwd", "s1");
+    await pool.getSessionClient("agent-2", "/cwd", "s2");
     assert.strictEqual(pool.getActiveAgentCount(), 2);
 
     pool.dispose();
+
     assert.strictEqual(pool.getActiveAgentCount(), 0);
+    assert.strictEqual(createdClients[0].disposed, true);
+    assert.strictEqual(createdClients[1].disposed, true);
   });
 
-  test("onDidChange fires when an agent is added", async () => {
-    let changes = 0;
-    pool.onDidChange(() => {
-      changes++;
-    });
-
-    await pool.getClient("agent-1", "/cwd");
-    assert.strictEqual(changes, 1);
+  test("throws when getSessionClient called on disposed pool", async () => {
+    pool.dispose();
+    await assert.rejects(
+      () => pool.getSessionClient("agent-1", "/cwd", "s1"),
+      /AgentPool is disposed/
+    );
   });
 
-  test("onDidChange fires on session register and unregister", async () => {
-    await pool.getClient("agent-1", "/cwd");
+  test("getActiveClients only returns connected clients", async () => {
+    await pool.getSessionClient("agent-1", "/cwd", "s1");
+    const res2 = await pool.getSessionClient("agent-2", "/cwd", "s2");
 
-    let changes = 0;
-    pool.onDidChange(() => {
-      changes++;
-    });
+    assert.strictEqual(pool.getActiveClients().length, 2);
 
-    pool.registerSession("agent-1", "session-1");
-    pool.unregisterSession("agent-1", "session-1");
-    assert.strictEqual(changes, 2);
+    // Disconnect one
+    (res2.client as unknown as MockTestClient).connected = false;
+
+    assert.strictEqual(pool.getActiveClients().length, 1);
   });
 
-  test("onDidChange fires when idle timeout removes an agent", async () => {
-    await pool.getClient("agent-1", "/cwd");
-    pool.registerSession("agent-1", "session-1");
-
-    let changes = 0;
-    pool.onDidChange(() => {
-      changes++;
-    });
-
-    pool.unregisterSession("agent-1", "session-1");
-    await new Promise((r) => setTimeout(r, 70));
-
-    // unregister (1) + idle dispose (1)
-    assert.strictEqual(changes, 2);
-    assert.strictEqual(pool.getActiveAgentCount(), 0);
+  test("getConnectedAgentIds returns all agent ids", async () => {
+    await pool.getSessionClient("agent-1", "/cwd", "s1");
+    await pool.getSessionClient("agent-2", "/cwd", "s2");
+    const ids = pool.getConnectedAgentIds();
+    assert.ok(ids.includes("agent-1"));
+    assert.ok(ids.includes("agent-2"));
   });
 
-  test("onDidChange stops firing after unsubscribe", async () => {
-    let changes = 0;
-    const unsubscribe = pool.onDidChange(() => {
-      changes++;
-    });
+  test("reconnects a client that was disconnected", async () => {
+    const res = await pool.getSessionClient("agent-1", "/cwd", "s1");
+    const client = res.client as unknown as MockTestClient;
+    assert.strictEqual(client.connected, true);
 
-    await pool.getClient("agent-1", "/cwd");
-    assert.strictEqual(changes, 1);
-
-    unsubscribe();
-    await pool.getClient("agent-2", "/cwd");
-    assert.strictEqual(changes, 1);
-  });
-
-  test("onDidChange fires when a disconnected existing client reconnects", async () => {
-    const client = (await pool.getClient(
-      "agent-1",
-      "/cwd"
-    )) as unknown as MockTestClient;
-    client.connected = false;
+    client.connected = false; // simulate disconnect
 
     let changes = 0;
-    pool.onDidChange(() => {
-      changes++;
-    });
+    pool.onDidChange(() => changes++);
 
-    await pool.getClient("agent-1", "/cwd"); // reconnect path
+    const resReconnect = await pool.getSessionClient("agent-1", "/cwd", "s1");
     assert.strictEqual(changes, 1);
     assert.strictEqual(client.connected, true);
-    assert.strictEqual(createdClients.size, 1); // same client reused
+    assert.strictEqual(resReconnect.client, client);
+    assert.strictEqual(createdClients.length, 1); // same client reused
   });
 
   test("getAgentSummaries returns connection state and session counts", async () => {
-    await pool.getClient("agent-1", "/cwd");
-    pool.getDefaultClient("agent-2"); // created but never connected
+    await pool.getSessionClient("agent-1", "/cwd", "s1");
+    pool.getOrCreateSharedClient("agent-2"); // created but never connected
 
     const summaries = pool.getAgentSummaries();
     assert.strictEqual(summaries.length, 2);
 
     const connectedEntry = summaries.find((s) => s.id === "agent-1");
     assert.ok(connectedEntry);
-    assert.strictEqual(connectedEntry.name, "agent-1"); // fallback config name
     assert.strictEqual(connectedEntry.connected, true);
     assert.strictEqual(connectedEntry.activeSessions, 0);
 
@@ -235,7 +255,8 @@ suite("AgentPool Test Suite", () => {
     const updated = pool.getAgentSummaries().find((s) => s.id === "agent-1");
     assert.strictEqual(updated?.activeSessions, 2);
   });
-  test("deduplicates concurrent getClient calls for same agentId (regression for ACP connection closed)", async () => {
+
+  test("deduplicates concurrent getSessionClient calls for same agentId in shared mode", async () => {
     let factoryCalls = 0;
     const connectCalls: string[] = [];
     class DelayedClient extends MockTestClient {
@@ -261,19 +282,22 @@ suite("AgentPool Test Suite", () => {
       },
     });
 
-    const p1 = delayedPool.getClient("codex", "/cwd");
+    const p1 = delayedPool.getSessionClient("codex", "/cwd", "s1");
     await new Promise((r) => setTimeout(r, 5));
-    const p2 = delayedPool.getClient("codex", "/cwd");
+    const p2 = delayedPool.getSessionClient("codex", "/cwd", "s2");
 
     const [c1, c2] = await Promise.all([p1, p2]);
 
     assert.strictEqual(
-      c1,
-      c2,
-      "concurrent getClient should return same instance"
+      c1.client,
+      c2.client,
+      "concurrent getSessionClient should return same instance"
     );
-    assert.strictEqual((c1 as unknown as DelayedClient).disposed, false);
-    assert.strictEqual((c1 as unknown as MockTestClient).connected, true);
+    assert.strictEqual((c1.client as unknown as DelayedClient).disposed, false);
+    assert.strictEqual(
+      (c1.client as unknown as MockTestClient).connected,
+      true
+    );
     assert.strictEqual(factoryCalls, 1, "factory should be called once");
     assert.ok(
       connectCalls.filter((x) => x === "connect").length === 1,
@@ -305,7 +329,7 @@ suite("AgentPool Test Suite", () => {
     });
 
     await assert.rejects(
-      () => failingPool.getClient("agent-1", "/cwd"),
+      () => failingPool.getSessionClient("agent-1", "/cwd", "s1"),
       /Simulated connect failure/
     );
     assert.strictEqual(
@@ -314,14 +338,14 @@ suite("AgentPool Test Suite", () => {
       "failed client should be removed from pool"
     );
 
-    const client = await failingPool.getClient("agent-1", "/cwd");
-    assert.ok(client.isConnected());
+    const res = await failingPool.getSessionClient("agent-1", "/cwd", "s1");
+    assert.ok(res.client.isConnected());
     assert.strictEqual(attempt, 2);
 
     failingPool.dispose();
   });
 
-  test("concurrent getClient after a failed connect retries with new client", async () => {
+  test("concurrent getSessionClient after a failed connect retries with new client", async () => {
     let factoryCalls = 0;
     let shouldFail = true;
     class FlakyClient extends MockTestClient {
@@ -342,14 +366,14 @@ suite("AgentPool Test Suite", () => {
       },
     });
 
-    const p1 = flakyPool.getClient("agent-1", "/cwd");
+    const p1 = flakyPool.getSessionClient("agent-1", "/cwd", "s1");
     await new Promise((r) => setTimeout(r, 5));
-    const p2 = flakyPool.getClient("agent-1", "/cwd");
+    const p2 = flakyPool.getSessionClient("agent-1", "/cwd", "s1");
     await assert.rejects(() => Promise.all([p1, p2]), /Flaky failure/);
     assert.strictEqual(flakyPool.getActiveAgentCount(), 0);
 
-    const c3 = await flakyPool.getClient("agent-1", "/cwd");
-    assert.ok(c3.isConnected());
+    const c3 = await flakyPool.getSessionClient("agent-1", "/cwd", "s1");
+    assert.ok(c3.client.isConnected());
     assert.strictEqual(
       factoryCalls,
       2,
@@ -357,5 +381,363 @@ suite("AgentPool Test Suite", () => {
     );
 
     flakyPool.dispose();
+  });
+
+  suite("Isolated Process Mode Tests", () => {
+    let isolatedPool: AgentPool;
+    let isolatedClients: MockTestClient[];
+    const mockConfigs = new Map<string, AgentConfig>([
+      [
+        "isolated-1",
+        {
+          id: "isolated-1",
+          name: "Isolated Agent 1",
+          command: "test",
+          args: [],
+          processMode: "isolated",
+        },
+      ],
+      [
+        "isolated-2",
+        {
+          id: "isolated-2",
+          name: "Isolated Agent 2",
+          command: "test",
+          args: [],
+          processMode: "isolated",
+        },
+      ],
+    ]);
+
+    setup(() => {
+      isolatedClients = [];
+      isolatedPool = new AgentPool({
+        idleTimeoutMs: 50,
+        agentConfigResolver: (id) => mockConfigs.get(id),
+        clientFactory: (_config) => {
+          const client = new MockTestClient();
+          isolatedClients.push(client);
+          return client as unknown as ACPClient;
+        },
+      });
+    });
+
+    teardown(() => {
+      isolatedPool.dispose();
+    });
+
+    test("spawns independent clients for different sessions of isolated agent", async () => {
+      const res1 = await isolatedPool.getSessionClient(
+        "isolated-1",
+        "/cwd",
+        "session-1"
+      );
+      const res2 = await isolatedPool.getSessionClient(
+        "isolated-1",
+        "/cwd",
+        "session-2"
+      );
+
+      assert.notStrictEqual(
+        res1.client,
+        res2.client,
+        "Isolated agent should spawn separate clients for different sessions"
+      );
+      assert.strictEqual(isolatedClients.length, 2);
+      assert.strictEqual(isolatedPool.getActiveAgentCount(), 2);
+    });
+
+    test("same sessionId across two different agents does not collide", async () => {
+      const resA = await isolatedPool.getSessionClient(
+        "isolated-1",
+        "/cwd",
+        "shared-id"
+      );
+      const resB = await isolatedPool.getSessionClient(
+        "isolated-2",
+        "/cwd",
+        "shared-id"
+      );
+
+      assert.notStrictEqual(resA.client, resB.client);
+      assert.strictEqual(
+        isolatedPool.getSessionClientSync("isolated-1", "shared-id"),
+        resA.client
+      );
+      assert.strictEqual(
+        isolatedPool.getSessionClientSync("isolated-2", "shared-id"),
+        resB.client
+      );
+    });
+
+    test("fork session attaches to parent isolated process and delays disposal until all tree sessions close", async () => {
+      const parent = await isolatedPool.getSessionClient(
+        "isolated-1",
+        "/cwd",
+        "root-session"
+      );
+      isolatedPool.registerSession("isolated-1", "root-session");
+
+      // Fork session attached to parent
+      isolatedPool.registerSession(
+        "isolated-1",
+        "fork-session",
+        "root-session"
+      );
+
+      // Verify both sessions route to same client
+      assert.strictEqual(
+        isolatedPool.getSessionClientSync("isolated-1", "root-session"),
+        parent.client
+      );
+      assert.strictEqual(
+        isolatedPool.getSessionClientSync("isolated-1", "fork-session"),
+        parent.client
+      );
+
+      const sessions = isolatedPool.getSessionsForClient(parent.client);
+      assert.ok(sessions.includes("root-session"));
+      assert.ok(sessions.includes("fork-session"));
+
+      // Unregister root session: process must NOT be disposed yet because fork-session is still active
+      isolatedPool.unregisterSession("isolated-1", "root-session");
+      isolatedPool.flushPendingReleases();
+      assert.strictEqual(
+        (parent.client as unknown as MockTestClient).disposed,
+        false
+      );
+      assert.strictEqual(isolatedPool.getActiveAgentCount(), 1);
+
+      // Unregister fork session: count reaches 0, flush will dispose process
+      isolatedPool.unregisterSession("isolated-1", "fork-session");
+      isolatedPool.flushPendingReleases();
+      assert.strictEqual(
+        (parent.client as unknown as MockTestClient).disposed,
+        true
+      );
+      assert.strictEqual(isolatedPool.getActiveAgentCount(), 0);
+    });
+
+    test("rebindSession atomically migrates session from temp to real id", async () => {
+      const res = await isolatedPool.getSessionClient(
+        "isolated-1",
+        "/cwd",
+        "temp-session"
+      );
+      isolatedPool.registerSession("isolated-1", "temp-session");
+
+      assert.strictEqual(
+        isolatedPool.getSessionClientSync("isolated-1", "temp-session"),
+        res.client
+      );
+
+      isolatedPool.rebindSession("isolated-1", "temp-session", "real-session");
+
+      // Old key is gone
+      assert.strictEqual(
+        isolatedPool.getSessionClientSync("isolated-1", "temp-session"),
+        undefined
+      );
+      // New key points to same client
+      assert.strictEqual(
+        isolatedPool.getSessionClientSync("isolated-1", "real-session"),
+        res.client
+      );
+
+      isolatedPool.unregisterSession("isolated-1", "real-session");
+      isolatedPool.flushPendingReleases();
+      assert.strictEqual(isolatedPool.getActiveAgentCount(), 0);
+    });
+
+    test("tombstone prevents leaked orphan processes on timeout release", async () => {
+      let clientDisposed = false;
+      class SlowClient extends MockTestClient {
+        override async connect(_cwd: string) {
+          await new Promise((r) => setTimeout(r, 40));
+          this.connected = true;
+        }
+        override dispose() {
+          super.dispose();
+          clientDisposed = true;
+        }
+      }
+
+      const slowPool = new AgentPool({
+        agentConfigResolver: (id) => mockConfigs.get(id),
+        clientFactory: () => new SlowClient() as unknown as ACPClient,
+      });
+
+      const connectP = slowPool.getSessionClient(
+        "isolated-1",
+        "/cwd",
+        "timeout-session"
+      );
+      // Release while connect is still in-flight
+      slowPool.releaseSession("isolated-1", "timeout-session");
+
+      await assert.rejects(
+        () => connectP,
+        /was released before connect completed/
+      );
+      assert.strictEqual(
+        clientDisposed,
+        true,
+        "Tombstoned client should be disposed on settle"
+      );
+
+      slowPool.dispose();
+    });
+
+    test("mode is immutable per entry even if config changes from isolated to shared", async () => {
+      let currentMode: "isolated" | "shared" = "isolated";
+      const dynamicPool = new AgentPool({
+        agentConfigResolver: () => ({
+          id: "dyn-agent",
+          name: "Dynamic Agent",
+          command: "test",
+          args: [],
+          processMode: currentMode,
+        }),
+        clientFactory: () => new MockTestClient() as unknown as ACPClient,
+      });
+
+      const res1 = await dynamicPool.getSessionClient(
+        "dyn-agent",
+        "/cwd",
+        "s1"
+      );
+      dynamicPool.registerSession("dyn-agent", "s1");
+
+      // Switch config to shared
+      currentMode = "shared";
+
+      // s1 should still resolve to isolated entry client, preserving entry mode
+      assert.strictEqual(
+        dynamicPool.getSessionClientSync("dyn-agent", "s1"),
+        res1.client
+      );
+
+      dynamicPool.unregisterSession("dyn-agent", "s1");
+      dynamicPool.flushPendingReleases();
+      assert.strictEqual(dynamicPool.getActiveAgentCount(), 0);
+      dynamicPool.dispose();
+    });
+
+    test("mode hot-switch from shared to isolated immediately affects newly created sessions", async () => {
+      let currentMode: "isolated" | "shared" = "shared";
+      const dynamicPool = new AgentPool({
+        agentConfigResolver: () => ({
+          id: "dyn-agent",
+          name: "Dynamic Agent",
+          command: "test",
+          args: [],
+          processMode: currentMode,
+        }),
+        clientFactory: () => new MockTestClient() as unknown as ACPClient,
+      });
+
+      // s1 created under shared mode
+      const res1 = await dynamicPool.getSessionClient(
+        "dyn-agent",
+        "/cwd",
+        "s1"
+      );
+      dynamicPool.registerSession("dyn-agent", "s1");
+      assert.strictEqual(dynamicPool.getActiveAgentCount(), 1);
+
+      // Hot switch setting to isolated
+      currentMode = "isolated";
+
+      // s2 created under isolated mode should spawn a new dedicated process
+      const res2 = await dynamicPool.getSessionClient(
+        "dyn-agent",
+        "/cwd",
+        "s2"
+      );
+      dynamicPool.registerSession("dyn-agent", "s2");
+
+      assert.notStrictEqual(
+        res1.client,
+        res2.client,
+        "New session after hot-switch to isolated should use a dedicated client"
+      );
+      assert.strictEqual(dynamicPool.getActiveAgentCount(), 2);
+
+      // s1 still resolves to shared client
+      assert.strictEqual(
+        dynamicPool.getSessionClientSync("dyn-agent", "s1"),
+        res1.client
+      );
+      // s2 resolves to isolated client
+      assert.strictEqual(
+        dynamicPool.getSessionClientSync("dyn-agent", "s2"),
+        res2.client
+      );
+
+      dynamicPool.dispose();
+    });
+
+    test("hot-switch from shared to isolated: old shared idle timer does not dispose active isolated session", async () => {
+      let currentMode: "isolated" | "shared" = "shared";
+      const dynamicPool = new AgentPool({
+        idleTimeoutMs: 30, // Short timeout for testing
+        agentConfigResolver: () => ({
+          id: "dyn-agent",
+          name: "Dynamic Agent",
+          command: "test",
+          args: [],
+          processMode: currentMode,
+        }),
+        clientFactory: () => new MockTestClient() as unknown as ACPClient,
+      });
+
+      // s1 in shared mode
+      const res1 = await dynamicPool.getSessionClient(
+        "dyn-agent",
+        "/cwd",
+        "s1"
+      );
+      dynamicPool.registerSession("dyn-agent", "s1");
+
+      // Switch to isolated mode
+      currentMode = "isolated";
+
+      // s2 in isolated mode
+      const res2 = await dynamicPool.getSessionClient(
+        "dyn-agent",
+        "/cwd",
+        "s2"
+      );
+      dynamicPool.registerSession("dyn-agent", "s2");
+
+      assert.strictEqual(dynamicPool.getActiveAgentCount(), 2);
+
+      // Unregister old shared session s1, triggering its idle timeout
+      dynamicPool.unregisterSession("dyn-agent", "s1");
+
+      // Wait past idle timeout (30ms + margin)
+      await new Promise((r) => setTimeout(r, 60));
+
+      // Shared client s1 should be disposed
+      assert.strictEqual(
+        (res1.client as unknown as MockTestClient).disposed,
+        true,
+        "Old shared client should be disposed after idle timeout"
+      );
+
+      // Active isolated client s2 must NOT be disposed
+      assert.strictEqual(
+        (res2.client as unknown as MockTestClient).disposed,
+        false,
+        "Active isolated client must NOT be killed by shared idle timer"
+      );
+      assert.strictEqual(
+        dynamicPool.getSessionClientSync("dyn-agent", "s2"),
+        res2.client
+      );
+      assert.strictEqual(dynamicPool.getActiveAgentCount(), 1);
+
+      dynamicPool.dispose();
+    });
   });
 });
