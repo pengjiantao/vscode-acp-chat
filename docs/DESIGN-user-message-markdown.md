@@ -1,7 +1,7 @@
 # DESIGN — 用户消息 Markdown 渲染
 
-- **状态**：已实现（方案 A，完整 GFM Markdown）
-- **日期**：2026-11-06
+- **状态**：已实现（提交 `86dba8f`）
+- **日期**：2026-11-06 (修订：2026-11-11)
 - **范围**：webview 渲染层（`src/views/webview/**`、`media/main.css`）
 - **实现**：`src/views/webview/user-markdown.ts`、`marked-config.ts`、
   `message-list.ts`、`media/main.css`
@@ -622,6 +622,7 @@ export function getMentionDisplayLabel(mention: Mention): string {
 }
 
 /* GFM task list：去掉默认圆点，避免与 checkbox 重叠 */
+/* 注：engines.vscode 为 ^1.74.0，老版本 Chromium 若不支持 :has() 会静默降级为带默认圆点的列表，不影响主要交互 */
 .message.user .markdown-body li:has(> input[type="checkbox"]) {
   list-style: none;
   margin-left: -1.2em;
@@ -730,27 +731,28 @@ export function getMentionDisplayLabel(mention: Mention): string {
 
 ## 5. 边界情况
 
-| 场景                                     | 行为                                                            |
-| ---------------------------------------- | --------------------------------------------------------------- |
-| `**__MENTION_0__**` + mention 0          | `<strong>` 内插入 mention chip                                  |
-| `__MENTION_0__` 但 `mentions` 为空       | 显示字面量 `__MENTION_0__`                                      |
-| mention 出现在行内代码 / 代码块 / 链接中 | 显示 mention 的纯文本标签，不插入 chip                          |
-| `/command` 出现在代码块或行内代码中      | 不转 chip，保持代码原文                                         |
-| `/unknown` 不在 `availableCommands` 中   | 保持字面量                                                      |
-| 占位符出现在链接/图片目标中              | 属性中的哨兵被替换为 mention path/dataUrl，或移除属性           |
-| `![x](javascript:alert(1))`              | 不生成 `<img>`，降级为纯文本 `x`                                |
-| markdown 输出末尾换行                    | `.trim()` 后写入，纯文本 `textContent` 与输入一致               |
-| 用户输入 `<b onclick=...>`               | 显示为文本，不生成元素                                          |
-| 用户输入 `[x](javascript:alert(1))`      | 链接降级为纯文本 `x`                                            |
-| 用户输入裸 URL                           | GFM 自动链接；点击行为沿用 `setupFileLinkHandler`               |
-| 4 空格 / Tab 缩进行                      | 解析为代码块（markdown 预期行为，属于行为变化）                 |
-| `---` / `#` / 表格等                     | 按 GFM 解析（行为变化，见 §9）                                  |
-| 缩进列表 `  - item`                      | 按 GFM 列表解析                                                 |
-| 连续空格 / 对齐文本                      | 被 `white-space: normal` 折叠；与助手消息一致                   |
-| `**bold**/help`（无空格）                | 可能在文本节点开头命中 command chip（低风险渲染差异）           |
-| 消息文本包含 `\uE000`/`\uE001`           | 哨兵可能与真实文本冲突；未匹配时还原为占位符，影响可忽略        |
-| 消息被 fork / 历史恢复                   | fork 克隆已渲染 DOM；历史恢复重新走 `userMessage`，渲染结果一致 |
-| 大段代码 / 超大消息                      | 单次解析与高亮；`min-width: 0` 允许气泡收缩并触发内部横向滚动   |
+| 场景                                     | 行为                                                                                                                          |
+| ---------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------- |
+| `**__MENTION_0__**` + mention 0          | `<strong>` 内插入 mention chip                                                                                                |
+| `__MENTION_0__` 但 `mentions` 为空       | 显示字面量 `__MENTION_0__`                                                                                                    |
+| mention 出现在行内代码 / 代码块 / 链接中 | 显示 mention 的纯文本标签，不插入 chip                                                                                        |
+| `/command` 出现在代码块或行内代码中      | 不转 chip，保持代码原文                                                                                                       |
+| `/unknown` 不在 `availableCommands` 中   | 保持字面量                                                                                                                    |
+| 占位符出现在链接/图片目标中              | 属性中的哨兵被替换为 mention path/dataUrl，或移除属性                                                                         |
+| `![x](javascript:alert(1))`              | 不生成 `<img>`，降级为纯文本 `x`                                                                                              |
+| markdown 输出末尾换行                    | `.trim()` 后写入，纯文本 `textContent` 与输入一致                                                                             |
+| 用户输入 `<b onclick=...>`               | 显示为文本，不生成元素                                                                                                        |
+| 用户输入 `[x](javascript:alert(1))`      | 链接降级为纯文本 `x`                                                                                                          |
+| 用户输入裸 URL                           | GFM 自动链接；点击行为沿用 `setupFileLinkHandler`                                                                             |
+| 4 空格 / Tab 缩进行                      | 解析为代码块（markdown 预期行为，属于行为变化）                                                                               |
+| `---` / `#` / 表格等                     | 按 GFM 解析（行为变化，见 §9）                                                                                                |
+| 缩进列表 `  - item`                      | 按 GFM 列表解析                                                                                                               |
+| 连续空格 / 对齐文本                      | 被 `white-space: normal` 折叠；与助手消息一致                                                                                 |
+| `**bold**/help`（无空格）                | 可能在文本节点开头命中 command chip（低风险渲染差异）                                                                         |
+| 文本包含未识别的 PUA 哨兵字符            | 文本节点中未匹配的 PUA 哨兵还原为字面量；属性场景（如 `href`/`src`）若恰好存在对应索引 mention 会被替换为该 mention 路径/标签 |
+| 消息文本包含 `\uE000`/`\uE001`           | 哨兵可能与真实文本冲突；未匹配时还原为占位符，影响可忽略                                                                      |
+| 消息被 fork / 历史恢复                   | fork 克隆已渲染 DOM；历史恢复重新走 `userMessage`，渲染结果一致                                                               |
+| 大段代码 / 超大消息                      | 单次解析与高亮；`min-width: 0` 允许气泡收缩并触发内部横向滚动                                                                 |
 
 ---
 
@@ -763,9 +765,10 @@ export function getMentionDisplayLabel(mention: Mention): string {
 | `src/views/webview/component/chip-renderer.ts` | 新增导出 `getMentionDisplayLabel`，`renderMentionChip` 复用之                             |
 | `src/views/webview/component/message-list.ts`  | `renderMessageText` 分支；抽出 `renderPlainMessageText`；传入 `session.availableCommands` |
 | `media/main.css`                               | 新增 `.message.user .markdown-body` 系列样式                                              |
+| `.vscodeignore`                                | 排除 `docs/**`，防止设计文档打包进 VSIX                                                   |
 | `src/test/webview.test.ts`                     | 新增用户消息 markdown 测试套件                                                            |
 
-预计代码量：**180–280 行**（含测试），**0.5–1 人天**。
+实际代码量（以 `86dba8f` 为准）：非文档部分新增约 **676 行**（`user-markdown.ts` 191 行、`webview.test.ts` 245 行、`media/main.css` 137 行、组件约 103 行）。
 
 ---
 
@@ -799,6 +802,7 @@ export function getMentionDisplayLabel(mention: Mention): string {
 5. **安全**
    - `<b onclick="alert(1)">hi</b>` → 无 `b` 元素，文本包含原始标签；
    - `[x](javascript:alert(1))` → 无 `a[href^="javascript"]`；
+   - `does not decode entity-encoded javascript URLs` → 实体编码（如 `jav&#x61;script:`）不会被二次解码，`href` 保持字面量或由浏览器隔离，不会触发脚本导航；
    - `![x](javascript:alert(1))` → 无 `img` 元素，文本保留 `x`；
    - `<img src=x onerror=alert(1)>` → 无 `img` 元素。
 6. **非 user 消息不受影响**
@@ -869,21 +873,21 @@ npx @vscode/vsce package --out vscode-acp-chat.vsix
 
 ## 10. 验收标准
 
-- [ ] 用户消息支持 GFM Markdown，视觉风格与助手消息一致但不撑破气泡。
-- [ ] 纯文本用户消息的 `textContent` 与输入完全一致（无尾部换行）。
-- [ ] mention chip 在普通文本、强调、列表等上下文中正确渲染。
-- [ ] mention 在代码块/行内代码/链接中降级为纯文本标签，不破坏代码高亮。
-- [ ] 链接/图片属性中的 mention 被替换为 path/dataUrl 或移除，不残留哨兵。
-- [ ] `/command` chip 行为与现有实现一致，代码块中的命令不转 chip。
-- [ ] 用户输入中的 raw HTML 被转义；`javascript:` 链接与图片被降级。
-- [ ] 用户消息代码块有语法高亮与复制按钮，复制内容为代码原文。
-- [ ] 超长代码块不撑破气泡，内部出现横向滚动。
-- [ ] `error` / `system` 消息仍为纯文本。
-- [ ] 现有 webview 测试全部通过，新增测试覆盖 §7.1。
-- [ ] `npm run lint`、`npm run check-types`、`npm run check-types:webview`、
+- [x] 用户消息支持 GFM Markdown，视觉风格与助手消息一致但不撑破气泡。
+- [x] 纯文本用户消息的 `textContent` 与输入完全一致（无尾部换行）。
+- [x] mention chip 在普通文本、强调、列表等上下文中正确渲染。
+- [x] mention 在代码块/行内代码/链接中降级为纯文本标签，不破坏代码高亮。
+- [x] 链接/图片属性中的 mention 被替换为 path/dataUrl 或移除，不残留哨兵。
+- [x] `/command` chip 行为与现有实现一致，代码块中的命令不转 chip。
+- [x] 用户输入中的 raw HTML 被转义；`javascript:` 链接与图片被降级。
+- [x] 用户消息代码块有语法高亮与复制按钮，复制内容为代码原文。
+- [x] 超长代码块不撑破气泡，内部出现横向滚动。
+- [x] `error` / `system` 消息仍为纯文本。
+- [x] 现有 webview 测试全部通过，新增测试覆盖 §7.1。
+- [x] `npm run lint`、`npm run check-types`、`npm run check-types:webview`、
       `npm test` 全部通过。
-- [ ] fork、历史恢复、后台会话切换后渲染一致。
-- [ ] 不改变发送给 agent 的文本与消息协议。
+- [x] fork、历史恢复、后台会话切换后渲染一致。
+- [x] 不改变发送给 agent 的文本与消息协议。
 
 ---
 
