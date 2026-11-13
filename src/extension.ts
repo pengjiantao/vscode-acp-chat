@@ -1,7 +1,13 @@
 import * as vscode from "vscode";
+import { AgentInstaller } from "./acp/agent-installer";
 import { AgentPool } from "./acp/agent-pool";
+import {
+  configureAgentServices,
+  getAgentsWithStatus,
+  invalidateAgentCache,
+} from "./acp/agents";
+import { RegistryService } from "./acp/registry";
 import { ChatViewProvider } from "./views/chat";
-import { getAgentsWithStatus } from "./acp/agents";
 import { DesktopNotificationHandler } from "./notifications/handler";
 import { PromptHistoryStore } from "./views/prompt-history-store";
 
@@ -37,8 +43,49 @@ export function activate(context: vscode.ExtensionContext) {
     })
   );
 
+  // Initialize RegistryService & AgentInstaller using persistent globalStorageUri
+  const globalStoragePath = context.globalStorageUri.fsPath;
+  const registryService = new RegistryService({
+    storagePath: globalStoragePath,
+    storageUri: context.globalStorageUri,
+    onDidChange: () => {
+      invalidateAgentCache();
+      getAgentsWithStatus(true);
+      chatProvider?.notifyAgentAvailabilityChanged();
+    },
+  });
+  registryService.initialize();
+
+  let agentInstaller: AgentInstaller | undefined;
+  agentInstaller = new AgentInstaller({
+    storagePath: globalStoragePath,
+    getActiveVersions: (agentId) =>
+      agentPool?.getActiveVersions(
+        agentId,
+        agentInstaller?.getVersionsDir(agentId)
+      ) ?? [],
+    onBeforeReplaceAgent: (agentId) => {
+      const disposed = agentPool?.disposeIdleAgent(agentId);
+      if (disposed) {
+        setTimeout(() => {
+          void agentInstaller?.retryPendingCleanups(agentId);
+        }, 1200);
+      }
+    },
+    onAfterCleanupAgent: () => {
+      invalidateAgentCache();
+    },
+  });
+  configureAgentServices(registryService, agentInstaller);
+
   // Initialize AgentPool and ChatViewProvider
-  agentPool = new AgentPool();
+  agentPool = new AgentPool({
+    onAgentProcessDisposed: (agentId) => {
+      setTimeout(() => {
+        void agentInstaller?.retryPendingCleanups(agentId);
+      }, 500);
+    },
+  });
   const desktopNotifications = new DesktopNotificationHandler(
     context.extensionUri.fsPath
   );
@@ -108,6 +155,11 @@ export function activate(context: vscode.ExtensionContext) {
 
       if (e.affectsConfiguration("vscode-acp-chat.customAgents")) {
         getAgentsWithStatus(true); // Force refresh agents cache and re-validate
+        chatProvider?.notifyAgentAvailabilityChanged();
+      }
+
+      if (e.affectsConfiguration("vscode-acp-chat.registryUrl")) {
+        void registryService.syncInBackground();
       }
     }
   );
@@ -320,6 +372,41 @@ export function activate(context: vscode.ExtensionContext) {
     })
   );
 
+  // Browse, install, or update registry agents
+  context.subscriptions.push(
+    vscode.commands.registerCommand("vscode-acp-chat.installAgents", () => {
+      chatProvider?.showInstallableAgentsQuickPick();
+    })
+  );
+
+  // Manually refresh ACP agent registry metadata
+  context.subscriptions.push(
+    vscode.commands.registerCommand(
+      "vscode-acp-chat.refreshRegistry",
+      async () => {
+        const result = await vscode.window.withProgress(
+          {
+            location: vscode.ProgressLocation.Notification,
+            title: "Refreshing ACP Agent Registry...",
+            cancellable: false,
+          },
+          () => registryService.sync()
+        );
+        invalidateAgentCache();
+        getAgentsWithStatus(true);
+        if (result.ok) {
+          vscode.window.showInformationMessage(
+            `ACP Registry synced (${result.agentCount} agents).`
+          );
+        } else {
+          vscode.window.showWarningMessage(
+            `Could not refresh ACP Registry: ${result.error ?? "unknown error"}`
+          );
+        }
+      }
+    )
+  );
+
   // Send current editor/terminal selection to the chat
   context.subscriptions.push(
     vscode.commands.registerCommand(
@@ -449,6 +536,11 @@ export function activate(context: vscode.ExtensionContext) {
       "Could not migrate prompt history. Existing history is preserved. Check that the extension's global storage directory is writable, then reload the window."
     );
   });
+
+  // Silently check remote registry in background (logs warning only on failure, preserves cache)
+  void registryService.syncInBackground();
+  // Best-effort cleanup of any deferred old-version directories / stale staging dirs
+  void agentInstaller.retryPendingCleanups();
 }
 
 /**
@@ -507,6 +599,7 @@ function updateStatusBar(): void {
  */
 export async function deactivate() {
   agentPool?.dispose();
+  configureAgentServices(null, null);
   try {
     await promptHistory?.flush();
   } catch (error) {

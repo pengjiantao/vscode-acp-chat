@@ -835,4 +835,45 @@ suite("globalStateSessionStore cleanup", () => {
     const sessions = await store.read();
     assert.strictEqual(sessions.length, 1);
   });
+
+  suite("discoverStoredAgentIds", () => {
+    test("extracts agentIds from records and falls back to key prefix when agentId is absent", async () => {
+      const memento = createMockMemento();
+      await memento.update(
+        "vscode-acp-chat.localSessions.v1.claude-acp.%2Frepo.s1",
+        {
+          sessionId: "s1",
+          agentId: "claude-acp",
+          cwd: "/repo",
+          title: "Explicit agentId",
+          createdAt: 1,
+          updatedAt: 2,
+        }
+      );
+      await memento.update(
+        "vscode-acp-chat.localSessions.v1.legacy-agent.%2Frepo.s2",
+        {
+          sessionId: "s2",
+          cwd: "/repo",
+          title: "Missing agentId field",
+          createdAt: 1,
+          updatedAt: 2,
+        }
+      );
+      await memento.update("vscode-acp-chat.unrelatedKey", { foo: "bar" });
+
+      const mgr = new LocalSessionManager(
+        () => inMemorySessionStore("default"),
+        memento
+      );
+      mgr.getStore("already-loaded-agent");
+
+      const discovered = mgr.discoverStoredAgentIds().sort();
+      assert.deepStrictEqual(discovered, [
+        "already-loaded-agent",
+        "claude-acp",
+        "legacy-agent",
+      ]);
+    });
+  });
 });

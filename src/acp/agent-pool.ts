@@ -1,3 +1,4 @@
+import * as path from "path";
 import { ACPClient } from "./client";
 import {
   getAgent,
@@ -16,6 +17,8 @@ export interface AgentPoolOptions {
   debugLogger?: (message: string) => void;
   /** Agent configuration resolver (useful for injecting agent configs in tests). Defaults to getAgent. */
   agentConfigResolver?: (agentId: string) => AgentConfig | undefined;
+  /** Invoked after a managed process entry (shared or isolated) is disposed */
+  onAgentProcessDisposed?: (agentId: string) => void;
 }
 
 interface AgentEntry {
@@ -80,6 +83,7 @@ export class AgentPool {
   private readonly agentConfigResolver: (
     agentId: string
   ) => AgentConfig | undefined;
+  private readonly onAgentProcessDisposed?: (agentId: string) => void;
   private isDisposed = false;
 
   /** Callbacks registered by the chat provider to wire onto newly created clients */
@@ -97,6 +101,7 @@ export class AgentPool {
       ((config) => new ACPClient({ agentConfig: config }));
     this.debugLogger = options?.debugLogger ?? (() => {});
     this.agentConfigResolver = options?.agentConfigResolver ?? getAgent;
+    this.onAgentProcessDisposed = options?.onAgentProcessDisposed;
   }
 
   private resolveConfig(agentId: string): AgentConfig {
@@ -104,8 +109,8 @@ export class AgentPool {
       this.agentConfigResolver(agentId) ?? {
         id: agentId,
         name: agentId,
-        command: agentId,
-        args: ["acp"],
+        command: "",
+        args: [],
         processMode: "shared",
       }
     );
@@ -543,6 +548,11 @@ export class AgentPool {
     cwd: string
   ): Promise<ACPClient | null> {
     try {
+      const latestConfig = this.resolveConfig(entry.agentId);
+      if (latestConfig.command) {
+        entry.config = latestConfig;
+        entry.client.setAgent(latestConfig);
+      }
       await entry.client.connect(cwd);
       this.notifyChange();
       return entry.client;
@@ -667,7 +677,12 @@ export class AgentPool {
    * @deprecated Use getOrCreateSharedClient instead.
    */
   getDefaultClient(agentId?: string): ACPClient {
-    const id = agentId || getFirstAvailableAgent().id;
+    const id = agentId || getFirstAvailableAgent()?.id;
+    if (!id) {
+      throw new Error(
+        "No available ACP agent. Please install an agent or configure a custom agent."
+      );
+    }
     return this.getOrCreateSharedClient(id);
   }
 
@@ -839,6 +854,7 @@ export class AgentPool {
       `[AgentPool] Disposed idle shared agent "${agentId}" entry to reclaim memory.`
     );
     this.notifyChange();
+    this.onAgentProcessDisposed?.(agentId);
   }
 
   /**
@@ -930,6 +946,7 @@ export class AgentPool {
 
     entry.client.dispose();
     this.notifyChange();
+    this.onAgentProcessDisposed?.(entry.agentId);
   }
 
   /**
@@ -1044,6 +1061,67 @@ export class AgentPool {
       }
     }
     return Array.from(ids);
+  }
+
+  /**
+   * Return installed version strings currently in use by any active (non-disposed)
+   * shared or isolated process entry for `agentId`.
+   */
+  getActiveVersions(agentId: string, versionsDir?: string): Set<string> {
+    const versions = new Set<string>();
+    const resolvedRoot = versionsDir ? path.resolve(versionsDir) : undefined;
+    const collect = (entry: AgentEntry | undefined): void => {
+      if (!entry || entry.isDisposed) {
+        return;
+      }
+      if (entry.config.source === "registry" && entry.config.version) {
+        versions.add(entry.config.version);
+        return;
+      }
+      if (resolvedRoot) {
+        const candidates = [entry.config.command, entry.config.args?.[0]];
+        for (const candidate of candidates) {
+          if (!candidate) {
+            continue;
+          }
+          const rel = path.relative(resolvedRoot, path.resolve(candidate));
+          if (rel && !rel.startsWith("..") && !path.isAbsolute(rel)) {
+            const firstSeg = rel.split(/[\\/]/)[0];
+            if (firstSeg) {
+              versions.add(firstSeg);
+              return;
+            }
+          }
+        }
+      }
+    };
+
+    collect(this.sharedEntries.get(agentId));
+    const isolatedMap = this.isolatedEntries.get(agentId);
+    if (isolatedMap) {
+      for (const entry of isolatedMap.values()) {
+        collect(entry);
+      }
+    }
+    return versions;
+  }
+
+  /**
+   * Dispose a shared agent process only if it currently has no active sessions
+   * and no pending initial connection (so updates apply on next launch without
+   * interrupting active sessions). Does not disturb active isolated sessions.
+   */
+  disposeIdleAgent(agentId: string): boolean {
+    const sharedEntry = this.sharedEntries.get(agentId);
+    if (
+      !sharedEntry ||
+      sharedEntry.activeSessions.size > 0 ||
+      this.sharedPendingConnects.has(agentId)
+    ) {
+      return false;
+    }
+    this.disposeSharedEntry(agentId, sharedEntry);
+    return true;
   }
 
   /**

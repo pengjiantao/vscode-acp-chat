@@ -96,6 +96,7 @@ export class MessageListComponent implements MessageHandler {
   private scrollFade: ScrollFadeController;
 
   private availableCommands: AvailableCommand[] = [];
+  private hasAvailableAgents = false;
 
   /** Callback for "copy to input" action button. */
   onCopyToInput?: (text: string) => void;
@@ -113,6 +114,8 @@ export class MessageListComponent implements MessageHandler {
       typingIndicatorEl: getRequiredElement(ctx.doc, "typing-indicator"),
       welcomeView: getRequiredElement(ctx.doc, "welcome-view"),
     };
+    this.hasAvailableAgents =
+      this.elements.welcomeView.dataset?.hasAvailableAgents === "true";
 
     this.chipRenderer = options?.chipRenderer ?? new ChipRendererComponent(ctx);
     this.blockActions = new BlockActionsComponent(ctx);
@@ -142,7 +145,10 @@ export class MessageListComponent implements MessageHandler {
         "elicitationRequest",
         "elicitationComplete",
         "elicitationCleared",
+        "allSessions",
         "sessionCreated",
+        "sessionClosed",
+        "agentAvailabilityChanged",
         "sessionIdChanged",
         "sessionLoaded",
         "sessionLoadFailed",
@@ -160,7 +166,11 @@ export class MessageListComponent implements MessageHandler {
     // Follow active-session switches driven through the SessionStore, and
     // restore the session's cached commands for command-chip rendering.
     ctx.sessionStore.watchActive((sessionId) => {
-      if (!sessionId) return;
+      if (!sessionId) {
+        this.activeSessionId = null;
+        this.updateViewState();
+        return;
+      }
       this.setActiveSession(sessionId);
       this.setAvailableCommands(
         ctx.sessionStore.get(sessionId)?.commands ?? []
@@ -449,12 +459,36 @@ export class MessageListComponent implements MessageHandler {
       return;
     }
 
+    if (msg.type === "allSessions") {
+      if (typeof msg.hasAvailableAgents === "boolean") {
+        this.hasAvailableAgents = msg.hasAvailableAgents;
+      }
+      this.updateViewState();
+      return;
+    }
+
+    if (msg.type === "agentAvailabilityChanged") {
+      this.hasAvailableAgents = msg.hasAvailableAgents;
+      this.updateViewState();
+      return;
+    }
+
+    if (msg.type === "sessionClosed") {
+      this.updateViewState();
+      return;
+    }
+
     if (msg.type === "sessionCreated") {
+      if (typeof msg.hasAvailableAgents === "boolean") {
+        this.hasAvailableAgents = msg.hasAvailableAgents;
+      }
       if (msg.session?.isLoading) {
         this.showLoading(
           msg.session.sessionId,
           msg.session.loadingTitle || "Starting agent..."
         );
+      } else {
+        this.updateViewState();
       }
       return;
     }
@@ -1099,6 +1133,17 @@ export class MessageListComponent implements MessageHandler {
     const showContainer = hasLoading || hasMessages;
     this.elements.welcomeView.style.display = !showContainer ? "flex" : "none";
     this.elements.containerEl.style.display = showContainer ? "flex" : "none";
+
+    const welcomeActions = this.elements.welcomeView.querySelector(
+      ".welcome-actions"
+    ) as HTMLElement | null;
+    if (welcomeActions) {
+      const hasOpenSession =
+        this.ctx.sessionStore.getAll().length > 0 &&
+        Boolean(this.ctx.sessionStore.getActiveSessionId());
+      welcomeActions.style.display =
+        this.hasAvailableAgents && hasOpenSession ? "none" : "";
+    }
   }
 
   clear(sessionId?: string): void {
@@ -1372,6 +1417,24 @@ export class MessageListComponent implements MessageHandler {
       } else if (event.key === "End") {
         event.preventDefault();
         (messages[messages.length - 1] as HTMLElement)?.focus();
+      }
+    });
+  }
+
+  /**
+   * Wire action buttons inside the Welcome view (e.g. Install / Select Agent).
+   */
+  setupWelcomeActionHandler(): void {
+    this.elements.welcomeView.addEventListener("click", (event) => {
+      const btn = (event.target as HTMLElement).closest(
+        "[data-welcome-action]"
+      ) as HTMLElement | null;
+      if (!btn) return;
+      const action = btn.getAttribute("data-welcome-action");
+      if (action === "installAgents") {
+        this.ctx.vscode.postMessage({ type: "installAgents" });
+      } else if (action === "selectAgent") {
+        this.ctx.vscode.postMessage({ type: "selectAgent" });
       }
     });
   }

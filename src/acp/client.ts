@@ -476,7 +476,13 @@ export class ACPClient {
       this.skipAvailabilityCheck = false;
       this.debugLogger = console.log.bind(console);
     } else {
-      this.agentConfig = options?.agentConfig ?? getFirstAvailableAgent();
+      this.agentConfig = options?.agentConfig ??
+        getFirstAvailableAgent() ?? {
+          id: "unconfigured",
+          name: "No Agent Installed",
+          command: "",
+          args: [],
+        };
       this.spawnFn = options?.spawn ?? defaultSpawn;
       this.skipAvailabilityCheck = options?.skipAvailabilityCheck ?? false;
       this.debugLogger = options?.debugLogger ?? console.log.bind(console);
@@ -727,11 +733,16 @@ export class ACPClient {
 
     this.watchDebugConfiguration();
 
-    if (!this.skipAvailabilityCheck && !isAgentAvailable(this.agentConfig.id)) {
-      throw new Error(
-        `Agent "${this.agentConfig.name}" is not installed. ` +
-          `Please install "${this.agentConfig.command}" and try again.`
-      );
+    if (
+      !this.agentConfig.command ||
+      (!this.skipAvailabilityCheck && !isAgentAvailable(this.agentConfig.id))
+    ) {
+      const msg = this.agentConfig.custom
+        ? `Agent "${this.agentConfig.name}" is not installed. ` +
+          `Please install "${this.agentConfig.command || this.agentConfig.name}" and try again.`
+        : `Agent "${this.agentConfig.name}" is not installed. ` +
+          `Use "ACP: Install or Update Agents" to install it.`;
+      throw new Error(msg);
     }
 
     this.setState("connecting");
@@ -789,7 +800,15 @@ export class ACPClient {
 
       currentProcess.on("error", (error) => {
         if (this.process !== currentProcess) return;
-        console.error("[ACP] Process error:", error);
+        const code = (error as NodeJS.ErrnoException).code;
+        if (code === "ENOEXEC" && process.arch === "arm64") {
+          console.error(
+            `[ACP] Process error (ENOEXEC — if running an x86_64 fallback binary on ${process.platform}/arm64, ensure Rosetta / x64 emulation is installed):`,
+            error
+          );
+        } else {
+          console.error("[ACP] Process error:", error);
+        }
         this.setState("error");
       });
 

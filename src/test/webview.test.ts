@@ -67,6 +67,10 @@ function createWebviewHTML(): string {
   <div id="welcome-view" class="welcome-view">
     <div class="welcome-logo" style="mask-image: url(logo.svg); -webkit-mask-image: url(logo.svg);" role="img" aria-label="VSCode ACP Logo"></div>
     <h3>Welcome to VSCode ACP</h3>
+    <div class="welcome-actions">
+      <button type="button" class="welcome-action-btn" data-welcome-action="installAgents">Install / Manage Agents</button>
+      <button type="button" class="welcome-action-btn" data-welcome-action="selectAgent">Select Agent</button>
+    </div>
   </div>
 
   <div id="agent-plan-container"></div>
@@ -7591,6 +7595,87 @@ suite("Webview", () => {
       });
       elements.welcomeView.dispatchEvent(event);
       assert.strictEqual(event.defaultPrevented, true);
+    });
+
+    test("welcome view renders Install / Manage Agents and Select Agent buttons when 0 agents are available", () => {
+      const { controller, doc, elements, mockVsCode } = setupController();
+      elements.welcomeView.style.display = "none";
+
+      controller.handleMessage({
+        type: "allSessions",
+        sessions: [],
+        activeSessionId: null,
+        hasAvailableAgents: false,
+      });
+
+      const welcomeActions = doc.querySelector(
+        ".welcome-actions"
+      ) as HTMLElement | null;
+      assert.ok(welcomeActions);
+      assert.notStrictEqual(welcomeActions.style.display, "none");
+
+      const installBtn = doc.querySelector(
+        '[data-welcome-action="installAgents"]'
+      ) as HTMLElement | null;
+      const selectBtn = doc.querySelector(
+        '[data-welcome-action="selectAgent"]'
+      ) as HTMLElement | null;
+      assert.ok(installBtn);
+      assert.ok(selectBtn);
+
+      installBtn.click();
+      selectBtn.click();
+
+      const posted = mockVsCode._getMessages() as Array<{ type: string }>;
+      assert.ok(posted.some((m) => m.type === "installAgents"));
+      assert.ok(posted.some((m) => m.type === "selectAgent"));
+    });
+
+    test("welcome action buttons are hidden when an agent is available and a session is open", () => {
+      const { controller, doc } = setupController();
+      const welcomeActions = doc.querySelector(
+        ".welcome-actions"
+      ) as HTMLElement | null;
+      assert.ok(welcomeActions);
+
+      controller.handleMessage({
+        type: "allSessions",
+        sessions: [
+          {
+            sessionId: "ses_1",
+            agentId: "opencode",
+            agentName: "OpenCode",
+            title: "New session",
+            isGenerating: false,
+          },
+        ],
+        activeSessionId: "ses_1",
+        hasAvailableAgents: true,
+      });
+
+      assert.strictEqual(welcomeActions.style.display, "none");
+
+      // If all agents later become unavailable, action buttons appear again
+      controller.handleMessage({
+        type: "agentAvailabilityChanged",
+        hasAvailableAgents: false,
+      });
+      assert.notStrictEqual(welcomeActions.style.display, "none");
+
+      // Re-enabling an available agent hides them again while session is open
+      controller.handleMessage({
+        type: "agentAvailabilityChanged",
+        hasAvailableAgents: true,
+      });
+      assert.strictEqual(welcomeActions.style.display, "none");
+
+      // Closing the only session shows the action buttons again
+      controller.handleMessage({
+        type: "sessionClosed",
+        sessionId: "ses_1",
+        agentId: "opencode",
+      });
+      assert.notStrictEqual(welcomeActions.style.display, "none");
     });
   });
 });

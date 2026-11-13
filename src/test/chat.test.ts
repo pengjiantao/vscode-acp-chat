@@ -1,8 +1,12 @@
 /* eslint-disable @typescript-eslint/no-explicit-any */
 import * as assert from "assert";
 import * as fs from "fs";
+import * as os from "os";
 import * as vscode from "vscode";
 import * as path from "path";
+import { configureAgentServices, invalidateAgentCache } from "../acp/agents";
+import { AgentInstaller } from "../acp/agent-installer";
+import { RegistryService } from "../acp/registry";
 import { ChatViewProvider } from "../views/chat";
 
 interface MockMemento {
@@ -3705,6 +3709,335 @@ suite("ChatViewProvider", () => {
         vscode.Uri.file("/mock/root1").fsPath
       );
       assert.deepStrictEqual(client.lastAdditionalDirectories, []);
+    });
+  });
+
+  suite("Zero available agents welcome view", () => {
+    teardown(() => {
+      configureAgentServices(null, null);
+      invalidateAgentCache();
+    });
+
+    test("keeps welcome view empty-state without creating broken session when no agents are installed", async () => {
+      configureAgentServices(null, null);
+      invalidateAgentCache();
+
+      const client = new TestACPClient();
+      const provider = ChatViewProvider.createForTest(
+        mockExtensionUri,
+        client as any,
+        memento as any
+      );
+      const posted: any[] = [];
+      (provider as any).postMessage = (msg: any) => {
+        posted.push(msg);
+      };
+
+      const fakeView = {
+        webview: {
+          options: {},
+          html: "",
+          onDidReceiveMessage: (cb: (msg: any) => Promise<void>) => {
+            (fakeView as any)._onMsg = cb;
+            return { dispose() {} };
+          },
+          asWebviewUri: (u: vscode.Uri) => u,
+          cspSource: "mock-csp",
+        },
+      };
+
+      provider.resolveWebviewView(fakeView as any, {} as any, {} as any);
+
+      assert.ok(
+        fakeView.webview.html.includes('data-welcome-action="installAgents"')
+      );
+      assert.ok(
+        fakeView.webview.html.includes('data-welcome-action="selectAgent"')
+      );
+
+      let installPickCalled = false;
+      let newChatPickCalled = false;
+      (provider as any).showInstallableAgentsQuickPick = () => {
+        installPickCalled = true;
+      };
+      (provider as any).showNewChatQuickPick = async () => {
+        newChatPickCalled = true;
+      };
+
+      await (fakeView as any)._onMsg({ type: "ready" });
+
+      assert.strictEqual((provider as any).openSessions.size, 0);
+      const allSessionsMsg = posted.find((m) => m.type === "allSessions");
+      assert.ok(allSessionsMsg);
+      assert.deepStrictEqual(allSessionsMsg.sessions, []);
+      assert.strictEqual(allSessionsMsg.activeSessionId, null);
+      assert.strictEqual(allSessionsMsg.hasAvailableAgents, false);
+
+      await (fakeView as any)._onMsg({ type: "installAgents" });
+      await (fakeView as any)._onMsg({ type: "selectAgent" });
+      assert.strictEqual(installPickCalled, true);
+      assert.strictEqual(newChatPickCalled, true);
+    });
+  });
+
+  suite("Agent QuickPick UI & Ordering", () => {
+    let tmpRoot: string;
+
+    setup(() => {
+      tmpRoot = fs.mkdtempSync(path.join(os.tmpdir(), "vscode-acp-chat-qp-"));
+      configureAgentServices(null, null);
+      invalidateAgentCache();
+    });
+
+    teardown(() => {
+      configureAgentServices(null, null);
+      invalidateAgentCache();
+      fs.rmSync(tmpRoot, { recursive: true, force: true });
+    });
+
+    function createFakeQuickPick<T extends vscode.QuickPickItem>() {
+      const listeners = {
+        accept: [] as Array<() => void>,
+        hide: [] as Array<() => void>,
+        triggerButton: [] as Array<(btn: vscode.QuickInputButton) => void>,
+        triggerItemButton: [] as Array<
+          (e: vscode.QuickPickItemButtonEvent<T>) => void
+        >,
+      };
+      const qp: any = {
+        items: [] as T[],
+        activeItems: [] as T[],
+        selectedItems: [] as T[],
+        buttons: [] as vscode.QuickInputButton[],
+        title: "",
+        placeholder: "",
+        matchOnDescription: false,
+        ignoreFocusOut: false,
+        busy: false,
+        onDidAccept: (cb: () => void) => {
+          listeners.accept.push(cb);
+          return { dispose() {} };
+        },
+        onDidHide: (cb: () => void) => {
+          listeners.hide.push(cb);
+          return { dispose() {} };
+        },
+        onDidTriggerButton: (cb: (b: vscode.QuickInputButton) => void) => {
+          listeners.triggerButton.push(cb);
+          return { dispose() {} };
+        },
+        onDidTriggerItemButton: (
+          cb: (e: vscode.QuickPickItemButtonEvent<T>) => void
+        ) => {
+          listeners.triggerItemButton.push(cb);
+          return { dispose() {} };
+        },
+        show: () => {
+          listeners.hide.forEach((cb) => cb());
+        },
+        hide: () => {},
+        dispose: () => {},
+      };
+      return qp;
+    }
+
+    async function setupRegistryAgents() {
+      const repoDir = path.join(tmpRoot, "registry", "repo");
+      fs.mkdirSync(path.join(repoDir, ".git"), { recursive: true });
+
+      const specs = [
+        { id: "alpha-uninstalled", name: "Alpha Uninstalled", ver: "1.0.0" },
+        {
+          id: "beta-installed",
+          name: "Beta Installed",
+          ver: "1.0.0",
+          installed: "1.0.0",
+        },
+        {
+          id: "gamma-updatable",
+          name: "Gamma Updatable",
+          ver: "2.0.0",
+          installed: "1.0.0",
+        },
+      ];
+
+      for (const s of specs) {
+        const dir = path.join(repoDir, s.id);
+        fs.mkdirSync(dir, { recursive: true });
+        fs.writeFileSync(
+          path.join(dir, "agent.json"),
+          JSON.stringify({
+            id: s.id,
+            name: s.name,
+            version: s.ver,
+            description: `${s.name} desc`,
+            distribution: {
+              binary: {
+                "linux-x86_64": {
+                  archive: `https://example.com/${s.id}.tar.gz`,
+                  cmd: s.id,
+                },
+                "windows-x86_64": {
+                  archive: `https://example.com/${s.id}.zip`,
+                  cmd: `${s.id}.exe`,
+                },
+                "darwin-aarch64": {
+                  archive: `https://example.com/${s.id}.tar.gz`,
+                  cmd: s.id,
+                },
+              },
+            },
+          }),
+          "utf8"
+        );
+        fs.writeFileSync(
+          path.join(dir, "icon.svg"),
+          '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16"><path fill="currentColor" d="M0 0h16v16H0z"/></svg>',
+          "utf8"
+        );
+      }
+
+      const registry = new RegistryService({
+        storagePath: tmpRoot,
+        storageUri: vscode.Uri.file(tmpRoot),
+        gitRunner: async (args) => {
+          if (args.includes("get-url")) {
+            return {
+              stdout: "https://github.com/agentclientprotocol/registry.git\n",
+              stderr: "",
+            };
+          }
+          if (args.includes("rev-parse")) {
+            return { stdout: "abc123\n", stderr: "" };
+          }
+          return { stdout: "", stderr: "" };
+        },
+      });
+      await registry.sync();
+
+      const installer = new AgentInstaller({
+        storagePath: tmpRoot,
+        platformInfo: { platform: "linux", arch: "x64", isMusl: false },
+      });
+
+      for (const s of specs) {
+        if (s.installed) {
+          const agentDir = path.join(tmpRoot, "agents", s.id);
+          const verDir = path.join(agentDir, "versions", s.installed);
+          fs.mkdirSync(verDir, { recursive: true });
+          fs.writeFileSync(path.join(verDir, s.id), "bin", "utf8");
+          fs.writeFileSync(
+            path.join(agentDir, "install.json"),
+            JSON.stringify({
+              id: s.id,
+              currentVersion: s.installed,
+              previousVersions: [],
+              versions: {
+                [s.installed]: {
+                  version: s.installed,
+                  distributionType: "binary",
+                  command: s.id,
+                  args: ["--acp"],
+                  installedAt: Date.now(),
+                  metadata: { name: s.name },
+                },
+              },
+            }),
+            "utf8"
+          );
+        }
+      }
+
+      configureAgentServices(registry, installer);
+      invalidateAgentCache();
+    }
+
+    test("showNewChatQuickPick omits executable paths, uses management icon, and attaches data-URI SVG icons", async () => {
+      await setupRegistryAgents();
+
+      const client = new TestACPClient();
+      const provider = ChatViewProvider.createForTest(
+        mockExtensionUri,
+        client as any,
+        memento as any
+      );
+
+      let capturedQp: any;
+      const origCreateQuickPick = vscode.window.createQuickPick;
+      (vscode.window as any).createQuickPick = () => {
+        capturedQp = createFakeQuickPick();
+        return capturedQp;
+      };
+
+      try {
+        await provider.showNewChatQuickPick();
+      } finally {
+        (vscode.window as any).createQuickPick = origCreateQuickPick;
+      }
+
+      assert.ok(capturedQp);
+      assert.strictEqual(capturedQp.buttons.length, 1);
+      assert.strictEqual(
+        (capturedQp.buttons[0].iconPath as vscode.ThemeIcon).id,
+        "settings-gear"
+      );
+
+      const betaItem = capturedQp.items.find(
+        (i: any) => i.id === "beta-installed"
+      );
+      assert.ok(betaItem);
+      assert.strictEqual(betaItem.detail, undefined);
+      assert.ok(betaItem.iconPath);
+      assert.strictEqual(betaItem.iconPath.light.scheme, "data");
+      assert.strictEqual(betaItem.iconPath.dark.scheme, "data");
+    });
+
+    test("showInstallableAgentsQuickPick places installed agents before available-to-install agents", async () => {
+      await setupRegistryAgents();
+
+      const client = new TestACPClient();
+      const provider = ChatViewProvider.createForTest(
+        mockExtensionUri,
+        client as any,
+        memento as any
+      );
+
+      let capturedQp: any;
+      const origCreateQuickPick = vscode.window.createQuickPick;
+      (vscode.window as any).createQuickPick = () => {
+        capturedQp = createFakeQuickPick();
+        return capturedQp;
+      };
+
+      try {
+        await (provider as any).showInstallableAgentsQuickPick();
+      } finally {
+        (vscode.window as any).createQuickPick = origCreateQuickPick;
+      }
+
+      assert.ok(capturedQp);
+      const separatorLabels = capturedQp.items
+        .filter((i: any) => i.kind === vscode.QuickPickItemKind.Separator)
+        .map((i: any) => i.label);
+
+      assert.deepStrictEqual(separatorLabels, [
+        "Updates Available",
+        "Installed (Up to Date)",
+        "Available to Install",
+      ]);
+
+      const idxUpdatable = capturedQp.items.findIndex(
+        (i: any) => i.agentId === "gamma-updatable"
+      );
+      const idxInstalled = capturedQp.items.findIndex(
+        (i: any) => i.agentId === "beta-installed"
+      );
+      const idxUninstalled = capturedQp.items.findIndex(
+        (i: any) => i.agentId === "alpha-uninstalled"
+      );
+      assert.ok(idxUpdatable >= 0 && idxInstalled >= 0 && idxUninstalled >= 0);
+      assert.ok(idxUpdatable < idxUninstalled);
+      assert.ok(idxInstalled < idxUninstalled);
     });
   });
 });

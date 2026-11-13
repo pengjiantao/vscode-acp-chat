@@ -289,6 +289,7 @@ export interface AllSessionsMessage {
   type: "allSessions";
   sessions: SessionTab[];
   activeSessionId: string | null;
+  hasAvailableAgents?: boolean;
 }
 
 export interface ActiveSessionChangedMessage {
@@ -299,6 +300,7 @@ export interface ActiveSessionChangedMessage {
 export interface SessionCreatedMessage {
   type: "sessionCreated";
   session: SessionTab;
+  hasAvailableAgents?: boolean;
 }
 
 export interface SessionIdChangedMessage {
@@ -569,6 +571,11 @@ export interface PromptHistoryMessage {
   entries: PromptHistoryEntry[];
 }
 
+export interface AgentAvailabilityChangedMessage {
+  type: "agentAvailabilityChanged";
+  hasAvailableAgents: boolean;
+}
+
 /**
  * Union of all message shapes the extension host may post to the webview.
  * The `type` field discriminates the variant, so host senders get
@@ -579,6 +586,7 @@ export type ExtensionMessage =
   | AllSessionsMessage
   | ActiveSessionChangedMessage
   | SessionCreatedMessage
+  | AgentAvailabilityChangedMessage
   | SessionIdChangedMessage
   | SessionClosedMessage
   | SessionUpdatedMessage
@@ -780,6 +788,14 @@ export interface ShowOpenSessionsMessage {
   type: "showOpenSessions";
 }
 
+export interface SelectAgentMessage {
+  type: "selectAgent";
+}
+
+export interface InstallAgentsMessage {
+  type: "installAgents";
+}
+
 /**
  * Union of all message shapes the webview may post to the extension host.
  * The `type` field discriminates the variant, so senders get exact-field
@@ -805,7 +821,9 @@ export type WebviewMessage =
   | ToggleModelStarMessage
   | SwitchSessionMessage
   | CloseSessionMessage
-  | ShowOpenSessionsMessage;
+  | ShowOpenSessionsMessage
+  | SelectAgentMessage
+  | InstallAgentsMessage;
 
 // ---------------------------------------------------------------------------
 // Internal webview events (EventBus)

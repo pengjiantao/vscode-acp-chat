@@ -12,7 +12,6 @@ import {
   MAX_MCP_SERVER_NAME_LENGTH,
   type SpawnFunction,
 } from "../acp/client";
-import { getAgent } from "../acp/agents";
 import { getShellPath } from "../utils/bin-paths";
 import { createMockProcess } from "./mocks/acp-server";
 import type {
@@ -53,9 +52,13 @@ suite("ACPClient", () => {
 
   suite("setAgent", () => {
     test("should change agent config", () => {
-      const claudeAgent = getAgent("claude-code");
-      client.setAgent(claudeAgent!);
-      assert.strictEqual(client.getAgentId(), "claude-code");
+      client.setAgent({
+        id: "claude-acp",
+        name: "Claude Agent",
+        command: "node",
+        args: [],
+      });
+      assert.strictEqual(client.getAgentId(), "claude-acp");
     });
   });
 

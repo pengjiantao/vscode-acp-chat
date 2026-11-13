@@ -103,6 +103,18 @@
         "icon": "$(robot)"
       },
       {
+        "command": "vscode-acp-chat.installAgents",
+        "title": "Install or Update Agents",
+        "category": "ACP",
+        "icon": "$(cloud-download)"
+      },
+      {
+        "command": "vscode-acp-chat.refreshRegistry",
+        "title": "Refresh Agent Registry",
+        "category": "ACP",
+        "icon": "$(refresh)"
+      },
+      {
         "command": "vscode-acp-chat.sendSelectionToChat",
         "title": "Send to ACP",
         "category": "ACP",
@@ -219,10 +231,16 @@
             ]
           }
         },
+        "vscode-acp-chat.registryUrl": {
+          "type": "string",
+          "default": "https://github.com/agentclientprotocol/registry.git",
+          "scope": "application",
+          "description": "Git repository URL for fetching ACP agent metadata, installation definitions, and icons."
+        },
         "vscode-acp-chat.customAgents": {
           "type": "array",
           "default": [],
-          "description": "Custom agent configurations. These will be merged with built-in agents, with custom agents taking precedence for matching IDs.",
+          "description": "Custom agent configurations. Custom agent IDs must be unique and cannot override built-in registry agents.",
           "items": {
             "type": "object",
             "required": [
@@ -333,6 +351,14 @@
         {
           "command": "vscode-acp-chat.forkSession",
           "when": "true"
+        },
+        {
+          "command": "vscode-acp-chat.installAgents",
+          "when": "true"
+        },
+        {
+          "command": "vscode-acp-chat.refreshRegistry",
+          "when": "true"
         }
       ]
     }
@@ -370,7 +396,9 @@
     "@types/mocha": "^10.0.10",
     "@types/node": "18.x",
     "@types/node-notifier": "^8.0.5",
+    "@types/tar-stream": "^3.1.5",
     "@types/vscode": "^1.74.0",
+    "@types/yauzl": "^3.4.0",
     "@typescript-eslint/eslint-plugin": "^8.63.0",
     "@typescript-eslint/parser": "^8.63.0",
     "@vscode/test-cli": "^0.0.15",
@@ -395,6 +423,9 @@
     "highlight.js": "^11.11.1",
     "marked": "^18.0.5",
     "node-notifier": "^10.0.1",
+    "tar-stream": "^3.2.2",
+    "unbzip2-stream": "^1.4.3",
+    "yauzl": "^3.4.0",
     "zod": "^4.6.7"
   },
   "overrides": {

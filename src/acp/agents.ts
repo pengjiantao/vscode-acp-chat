@@ -1,324 +1,381 @@
 import * as vscode from "vscode";
-import { validateAgents, showValidationWarnings } from "./agent-validator";
-import { isCommandAvailable } from "../utils/bin-paths";
+import { isCommandAvailable } from "../utils/bin-paths.js";
+import {
+  AgentInstaller,
+  compareSemver,
+  selectDistribution,
+} from "./agent-installer.js";
+import {
+  showValidationWarnings,
+  validateCustomAgents,
+} from "./agent-validator.js";
+import type { RegistryAgentEntry, RegistryService } from "./registry.js";
 
+/**
+ * Process isolation strategy for an agent:
+ * - `"shared"` (default): multiple root sessions share one long-lived process.
+ * - `"isolated"`: each root session tree spawns a dedicated process.
+ */
 export type AgentProcessMode = "shared" | "isolated";
 
-/**
- * Normalizes process mode to either "shared" or "isolated".
- * Defaults to "shared" if undefined or unrecognized.
- */
-export function normalizeProcessMode(mode?: unknown): AgentProcessMode {
-  return mode === "isolated" ? "isolated" : "shared";
-}
+export type AgentSource = "registry" | "custom";
 
 /**
- * Configuration for an agent executable.
- * Represents the structure needed to launch an AI agent via CLI.
+ * Normalize an untrusted or omitted `processMode` value to a valid `AgentProcessMode`.
  */
+export function normalizeProcessMode(value?: unknown): AgentProcessMode {
+  return value === "isolated" ? "isolated" : "shared";
+}
+
 export interface AgentConfig {
   id: string;
   name: string;
+  source?: AgentSource;
+  /** Custom: configured command; Registry: resolved executable path when installed, or "" when not installed */
   command: string;
   args: string[];
-  description?: string;
   env?: Record<string, string>;
   custom?: boolean;
-  /** Official website / documentation URL, shown as a link in the install picker. */
+  description?: string;
   homepage?: string;
-  /** npm package name when the CLI can be installed globally via npm. */
-  npmPackage?: string;
-  /**
-   * Process lifecycle mode:
-   * - "shared" (default): 1 agent process instance is shared across all sessions (1-n).
-   * - "isolated": each session tree runs in its own dedicated agent process instance (1-1).
-   */
+  repository?: string;
+  /** Registry: currently installed version */
+  version?: string;
+  /** Registry: latest stable version known from registry */
+  latestVersion?: string;
+  /** Registry: true when installed and a newer compatible version is available */
+  updateAvailable?: boolean;
+  /** Registry: true when current OS/arch/libc has a supported distribution */
+  supportedOnPlatform?: boolean;
+  distributionType?: "binary" | "npx" | "uvx";
+  /** Registry: theme-aware QuickPick icon URIs */
+  iconUris?: { light: vscode.Uri; dark: vscode.Uri };
   processMode?: AgentProcessMode;
 }
 
-/**
- * Agent configuration with an additional availability status.
- */
 export interface AgentWithStatus extends AgentConfig {
   available: boolean;
 }
 
-export const AGENTS: AgentConfig[] = [
-  {
-    id: "opencode",
-    name: "OpenCode",
-    command: "opencode",
-    args: ["acp"],
-    description: "Open-source AI coding agent",
-    homepage: "https://opencode.ai",
-    npmPackage: "opencode-ai",
-  },
-  {
-    id: "claude-code",
-    name: "Claude Code",
-    command: "npx",
-    args: ["-y", "@agentclientprotocol/claude-agent-acp@latest"],
-    description: "Anthropic Claude Code CLI agent",
-    homepage: "https://claude.ai/code",
-    npmPackage: "@anthropic-ai/claude-code",
-  },
-  {
-    id: "codex",
-    name: "Codex CLI",
-    command: "npx",
-    args: ["-y", "@agentclientprotocol/codex-acp@latest"],
-    description: "OpenAI Codex CLI agent",
-    homepage: "https://github.com/openai/codex",
-    npmPackage: "@openai/codex",
-  },
-  {
-    id: "gemini",
-    name: "Gemini CLI",
-    command: "gemini",
-    args: ["--acp"],
-    description: "Google Gemini CLI agent",
-    homepage: "https://github.com/google/gemini-cli",
-    npmPackage: "@google/gemini-cli",
-  },
-  {
-    id: "goose",
-    name: "Goose",
-    command: "goose",
-    args: ["acp"],
-    description: "Block Goose extensible AI agent",
-    homepage: "https://block.github.io/goose/",
-  },
-  {
-    id: "amp",
-    name: "Amp",
-    command: "amp",
-    args: ["acp"],
-    description: "Amp AI agent",
-    homepage: "https://ampcode.com",
-    npmPackage: "@ampcode/cli",
-  },
-  {
-    id: "aider",
-    name: "Aider",
-    command: "aider",
-    args: ["--acp"],
-    description: "Aider AI pair programmer",
-    homepage: "https://aider.chat",
-  },
-  {
-    id: "augment",
-    name: "Augment Code",
-    command: "augment",
-    args: ["acp"],
-    description: "Augment Code AI agent",
-    homepage: "https://www.augmentcode.com",
-    npmPackage: "@augmentcode/auggie",
-  },
-  {
-    id: "kimi",
-    name: "Kimi CLI",
-    command: "kimi",
-    args: ["--acp"],
-    description: "Moonshot Kimi CLI agent",
-    homepage: "https://github.com/MoonshotAI/kimi-cli",
-  },
-  {
-    id: "mistral-vibe",
-    name: "Mistral Vibe",
-    command: "vibe",
-    args: ["acp"],
-    description: "Mistral Vibe CLI agent",
-    homepage: "https://github.com/mistralai/vibe",
-  },
-  {
-    id: "openhands",
-    name: "OpenHands",
-    command: "openhands",
-    args: ["acp"],
-    description: "OpenHands autonomous software development agent",
-    homepage: "https://github.com/All-Hands-AI/OpenHands",
-  },
-  {
-    id: "qwen-code",
-    name: "Qwen Code",
-    command: "qwen",
-    args: ["--acp"],
-    description: "Alibaba Qwen Code CLI agent",
-    homepage: "https://github.com/QwenLM/qwen-code",
-    npmPackage: "@qwen-code/qwen-code",
-  },
-  {
-    id: "kiro",
-    name: "Kiro CLI",
-    command: "kiro-cli",
-    args: ["acp"],
-    description: "Kiro AI agent",
-    homepage: "https://kiro.dev",
-  },
-  {
-    id: "cursor",
-    name: "Cursor",
-    command: "cursor-agent",
-    args: ["acp"],
-    description: "Cursor CLI agent",
-    homepage: "https://cursor.com/cli",
-  },
-  {
-    id: "codebuddy",
-    name: "CodeBuddy Code",
-    command: "codebuddy",
-    args: ["--acp"],
-    description: "CodeBuddy AI pair programmer",
-    homepage: "https://www.codebuddy.ai",
-    npmPackage: "@tencent-ai/codebuddy-code",
-    processMode: "isolated",
-  },
-  {
-    id: "qoder",
-    name: "Qoder",
-    command: "qoder",
-    args: ["--acp"],
-    description: "Qoder CLI agent (international)",
-    homepage: "https://qoder.com/cli",
-    npmPackage: "@qoder-ai/qodercli",
-  },
-  {
-    id: "qoder-cn",
-    name: "Qoder CN",
-    command: "qodercn",
-    args: ["--acp"],
-    description: "Qoder CLI CN agent (China)",
-    homepage: "https://qoder.com",
-  },
-];
+/**
+ * Maps legacy hardcoded built-in agent IDs (pre-registry) to their canonical
+ * upstream ACP Registry IDs so stored history, selected agent, and preferences
+ * continue working after upgrading.
+ */
+export const LEGACY_AGENT_ID_ALIASES: Record<string, string> = {
+  "claude-code": "claude-acp",
+  codex: "codex-acp",
+  amp: "amp-acp",
+  augment: "auggie",
+  codebuddy: "codebuddy-code",
+};
 
 /**
- * Retrieves custom agents from VS Code workspace configuration.
+ * Known built-in ACP Registry agent IDs reserved regardless of whether the
+ * remote registry cache has finished syncing on first startup, preventing
+ * custom agents from shadowing built-in IDs while the cache is empty.
  */
-function getCustomAgents(): AgentConfig[] {
-  const config = vscode.workspace.getConfiguration("vscode-acp-chat");
-  return config.get<AgentConfig[]>("customAgents", []);
+export const BUILTIN_REGISTRY_AGENT_IDS: ReadonlySet<string> = new Set([
+  ...Object.values(LEGACY_AGENT_ID_ALIASES),
+  "amp-acp",
+  "auggie",
+  "claude-acp",
+  "cline",
+  "codebuddy-code",
+  "codex-acp",
+  "copilot",
+  "cursor",
+  "droid",
+  "gemini",
+  "goose",
+  "kilo",
+  "kiro",
+  "minion",
+  "mistral-vibe",
+  "opencode",
+  "pi-acp",
+  "qwen-code",
+]);
+
+/**
+ * Runtime behavior hints for registry agents (upstream agent.json does not encode
+ * VS Code extension process-pool isolation preferences).
+ */
+export const AGENT_RUNTIME_HINTS: Record<
+  string,
+  { processMode?: AgentProcessMode }
+> = {
+  "codebuddy-code": { processMode: "isolated" },
+};
+
+let activeRegistryService: RegistryService | null = null;
+let activeInstaller: AgentInstaller | null = null;
+let cachedAgentsWithStatus: AgentWithStatus[] | null = null;
+let lastValidationWarningSignature = "";
+
+/**
+ * Wire the active RegistryService and AgentInstaller singletons.
+ * Clears any cached agent catalog status.
+ */
+export function configureAgentServices(
+  registryService: RegistryService | null,
+  installer: AgentInstaller | null
+): void {
+  activeRegistryService = registryService;
+  activeInstaller = installer;
+  invalidateAgentCache();
+}
+
+export function getRegistryService(): RegistryService | null {
+  return activeRegistryService;
+}
+
+export function getAgentInstaller(): AgentInstaller | null {
+  return activeInstaller;
+}
+
+export function invalidateAgentCache(): void {
+  cachedAgentsWithStatus = null;
+  lastValidationWarningSignature = "";
 }
 
 /**
- * Merges built-in agents with custom agents from configuration.
- * Custom agents override built-in ones with the same id.
+ * Retrieve custom agents configured in VS Code settings (`vscode-acp-chat.customAgents`).
  */
-function getMergedAgents(): AgentConfig[] {
-  const customAgents = getCustomAgents().map((c) => ({
-    ...c,
-    args: Array.isArray(c.args) ? c.args : [],
+export function getCustomAgents(): AgentConfig[] {
+  const config = vscode.workspace.getConfiguration("vscode-acp-chat");
+  const customAgents = config.get<AgentConfig[]>("customAgents", []);
+  return customAgents.map((agent) => ({
+    ...agent,
+    source: "custom",
     custom: true,
+    processMode: normalizeProcessMode(agent.processMode),
   }));
-  const builtinIds = new Set(AGENTS.map((a) => a.id));
+}
 
-  const merged: AgentConfig[] = AGENTS.map((builtin) => {
-    const custom = customAgents.find((c) => c.id === builtin.id);
-    if (!custom) return builtin;
-    return {
-      ...builtin,
-      ...custom,
-      processMode: normalizeProcessMode(
-        custom.processMode ?? builtin.processMode
-      ),
-    };
-  });
+/**
+ * Resolve a potentially legacy agent ID to its canonical ID.
+ * If the user explicitly defined a custom agent with that exact ID, keep it untouched.
+ */
+export function resolveCanonicalAgentId(
+  agentId: string,
+  customAgents: AgentConfig[] = getCustomAgents()
+): string {
+  if (!agentId) {
+    return agentId;
+  }
+  if (customAgents.some((a) => a.id === agentId)) {
+    return agentId;
+  }
+  return LEGACY_AGENT_ID_ALIASES[agentId] ?? agentId;
+}
 
-  for (const custom of customAgents) {
-    if (!builtinIds.has(custom.id)) {
-      merged.push({
-        ...custom,
-        processMode: normalizeProcessMode(custom.processMode),
-      });
+function buildRegistryAgentConfig(entry: RegistryAgentEntry): AgentConfig {
+  const manifest = activeInstaller?.getManifest(entry.id) ?? null;
+  const launch = activeInstaller?.resolveLaunchConfig(entry.id) ?? null;
+  const selectedDist = activeInstaller
+    ? activeInstaller.getSelectedDistribution(entry)
+    : selectDistribution(entry.distribution);
+  const supportedOnPlatform = selectedDist !== null;
+  const installedVersion = manifest?.currentVersion || undefined;
+  const updateAvailable = Boolean(
+    installedVersion &&
+    supportedOnPlatform &&
+    compareSemver(entry.version, installedVersion) > 0
+  );
+
+  const hint = AGENT_RUNTIME_HINTS[entry.id];
+
+  return {
+    id: entry.id,
+    name: entry.name,
+    source: "registry",
+    custom: false,
+    command: launch ? launch.command : "",
+    args: launch ? launch.args : [],
+    env: launch?.env,
+    description: entry.description,
+    homepage: entry.website || entry.repository,
+    repository: entry.repository,
+    version: installedVersion,
+    latestVersion: entry.version,
+    updateAvailable,
+    supportedOnPlatform,
+    distributionType: launch?.distributionType ?? selectedDist?.type,
+    iconUris: activeRegistryService?.getIconUris(entry.id),
+    processMode: normalizeProcessMode(hint?.processMode),
+  };
+}
+
+function buildInstalledOrphanConfig(agentId: string): AgentConfig | null {
+  if (!activeInstaller) {
+    return null;
+  }
+  const launch = activeInstaller.resolveLaunchConfig(agentId);
+  if (!launch) {
+    return null;
+  }
+  const hint = AGENT_RUNTIME_HINTS[agentId];
+  return {
+    id: agentId,
+    name: launch.metadata?.name ?? agentId,
+    source: "registry",
+    custom: false,
+    command: launch.command,
+    args: launch.args,
+    env: launch.env,
+    description:
+      launch.metadata?.description ?? "Installed locally (unlisted upstream)",
+    homepage: launch.metadata?.homepage,
+    repository: launch.metadata?.repository,
+    version: launch.version,
+    latestVersion: launch.version,
+    updateAvailable: false,
+    supportedOnPlatform: true,
+    distributionType: launch.distributionType,
+    iconUris: activeRegistryService?.getIconUris(agentId),
+    processMode: normalizeProcessMode(hint?.processMode),
+  };
+}
+
+function buildAllRegistryAgentConfigs(): AgentConfig[] {
+  const registryEntries = activeRegistryService?.getAgents() ?? [];
+  const seenIds = new Set<string>();
+  const configs: AgentConfig[] = [];
+
+  for (const entry of registryEntries) {
+    seenIds.add(entry.id);
+    configs.push(buildRegistryAgentConfig(entry));
+  }
+
+  // Keep locally installed agents even if temporarily absent from upstream registry
+  if (activeInstaller) {
+    for (const installedId of activeInstaller.listInstalledAgentIds()) {
+      if (seenIds.has(installedId)) {
+        continue;
+      }
+      const orphan = buildInstalledOrphanConfig(installedId);
+      if (orphan) {
+        seenIds.add(installedId);
+        configs.push(orphan);
+      }
     }
   }
 
-  return merged;
+  return configs;
 }
 
 /**
- * Gets all agents with their availability status.
- * Caches the result for performance. Filters out invalid agents and shows warnings.
- * @param forceRefresh - If true, bypasses the cache and revalidates all agents.
+ * Returns registry agents alongside valid, non-conflicting custom agents.
+ * Built-in registry agents and custom agents never override each other;
+ * custom entries colliding with a registry ID are rejected with a warning.
  */
-let cachedAgentsWithStatus: AgentWithStatus[] | null = null;
+export function getMergedAgents(options?: {
+  customAgentsOverride?: AgentConfig[];
+  suppressWarnings?: boolean;
+}): AgentConfig[] {
+  const registryAgents = buildAllRegistryAgentConfigs();
+  const registryIds = new Set<string>([
+    ...BUILTIN_REGISTRY_AGENT_IDS,
+    ...registryAgents.map((a) => a.id),
+  ]);
+
+  const customAgents = (options?.customAgentsOverride ?? getCustomAgents()).map(
+    (agent) => ({
+      ...agent,
+      source: "custom" as const,
+      custom: true,
+      processMode: normalizeProcessMode(agent.processMode),
+    })
+  );
+
+  const { validAgents, invalidAgents } = validateCustomAgents(
+    customAgents,
+    registryIds
+  );
+
+  if (!options?.suppressWarnings && invalidAgents.length > 0) {
+    const sig = invalidAgents.map((i) => `${i.agent.id}:${i.error}`).join("|");
+    if (sig !== lastValidationWarningSignature) {
+      lastValidationWarningSignature = sig;
+      showValidationWarnings(invalidAgents).catch((err) => {
+        console.error("[Agents] Failed to show validation warnings:", err);
+      });
+    }
+  } else if (invalidAgents.length === 0) {
+    lastValidationWarningSignature = "";
+  }
+
+  return [...registryAgents, ...validAgents].sort((a, b) =>
+    a.name.localeCompare(b.name, undefined, { sensitivity: "base" })
+  );
+}
 
 /**
- * Gets all agents merged from built-in and custom configurations with availability status.
- * Results are cached. Invalid agents are filtered out and warnings are shown.
- * Results are sorted alphabetically by agent name (case-insensitive).
- * @param forceRefresh - If true, bypasses cache and revalidates all agents.
+ * Gets all registry + valid custom agents with their availability status.
+ * For registry agents, `available` requires a valid plugin-managed installation
+ * (local $PATH executables are ignored). For custom agents, `isCommandAvailable` checks $PATH.
  */
 export function getAgentsWithStatus(forceRefresh = false): AgentWithStatus[] {
-  if (cachedAgentsWithStatus && !forceRefresh) {
+  if (!forceRefresh && cachedAgentsWithStatus !== null) {
     return cachedAgentsWithStatus;
   }
 
-  const mergedAgents = getMergedAgents();
-  const invalidAgents = validateAgents(mergedAgents);
-
-  if (invalidAgents.length > 0) {
-    showValidationWarnings(invalidAgents).catch((err) => {
-      console.error("[Agents] Failed to show validation warnings:", err);
-    });
-  }
-
-  const invalidAgentIds = new Set(invalidAgents.map((a) => a.agent.id));
-  cachedAgentsWithStatus = mergedAgents
-    .filter((agent) => !invalidAgentIds.has(agent.id))
-    .map((agent) => ({
-      ...agent,
-      available: isCommandAvailable(agent.command),
-    }))
-    .sort((a, b) =>
-      a.name.localeCompare(b.name, undefined, { sensitivity: "base" })
-    );
+  const agents = getMergedAgents();
+  cachedAgentsWithStatus = agents.map((agent) => ({
+    ...agent,
+    available:
+      agent.source === "registry"
+        ? Boolean(agent.command)
+        : isCommandAvailable(agent.command),
+  }));
 
   return cachedAgentsWithStatus;
 }
 
 /**
- * Gets the first available agent, or falls back to the default (first merged agent).
+ * Returns only registry-sourced agents with their installation/update status.
  */
-export function getFirstAvailableAgent(): AgentConfig {
-  const agents = getAgentsWithStatus();
-  const available = agents.find((a) => a.available);
-  return available ?? getMergedAgents()[0];
+export function getRegistryAgentsWithStatus(
+  forceRefresh = false
+): AgentWithStatus[] {
+  return getAgentsWithStatus(forceRefresh).filter(
+    (a) => a.source === "registry"
+  );
 }
 
 /**
- * Retrieves an agent by its id from the merged agent list.
+ * Returns the first available agent, or `undefined` if none are currently installed/available.
+ */
+export function getFirstAvailableAgent(): AgentConfig | undefined {
+  const agents = getAgentsWithStatus();
+  return agents.find((a) => a.available);
+}
+
+/**
+ * Look up an agent configuration by ID (resolving legacy built-in ID aliases when not shadowed by custom).
  */
 export function getAgent(id: string): AgentConfig | undefined {
   const agents = getAgentsWithStatus();
-  return agents.find((a) => a.id === id);
+  const direct = agents.find((a) => a.id === id);
+  if (direct) {
+    return direct;
+  }
+  const canonical = LEGACY_AGENT_ID_ALIASES[id];
+  if (canonical) {
+    return agents.find((a) => a.id === canonical);
+  }
+  return undefined;
 }
 
 /**
- * Checks if an agent is available by verifying its command exists.
+ * Check whether an agent is currently available to launch.
  */
 export function isAgentAvailable(agentId: string): boolean {
   const agents = getAgentsWithStatus();
-  const agent = agents.find((a) => a.id === agentId);
-  return agent?.available ?? false;
-}
-
-/**
- * Returns the global npm install command for an agent, or undefined when the
- * agent cannot be installed via npm.
- */
-export function getNpmInstallCommand(agent: AgentConfig): string | undefined {
-  return agent.npmPackage ? `npm install -g ${agent.npmPackage}` : undefined;
-}
-
-/**
- * Returns built-in agents whose CLI is not installed on this machine.
- * Built-in agents replaced by a custom-agent configuration with the same id
- * are excluded, since the user already provides their own command for them.
- */
-export function getMissingBuiltinAgents(): AgentConfig[] {
-  const customIds = new Set(getCustomAgents().map((c) => c.id));
-  return AGENTS.filter(
-    (agent) => !customIds.has(agent.id) && !isCommandAvailable(agent.command)
-  );
+  const resolvedId = resolveCanonicalAgentId(agentId);
+  const agent =
+    agents.find((a) => a.id === resolvedId) ??
+    agents.find((a) => a.id === agentId);
+  return agent ? agent.available : false;
 }

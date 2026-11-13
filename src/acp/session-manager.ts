@@ -393,7 +393,34 @@ export class LocalSessionManager {
   }
 
   /**
-   * Lists all stored sessions across all agents in the workspace.
+   * Discover all agent IDs that have locally stored sessions in `globalState`
+   * or in-memory stores (including legacy or currently uninstalled agents).
+   */
+  discoverStoredAgentIds(): string[] {
+    const ids = new Set<string>(this.stores.keys());
+    if (this.globalState) {
+      const prefixRoot = "vscode-acp-chat.localSessions.v1.";
+      for (const key of this.globalState.keys()) {
+        if (!key.startsWith(prefixRoot)) {
+          continue;
+        }
+        const record = this.globalState.get<StoredSessionRecord>(key);
+        if (record?.agentId) {
+          ids.add(record.agentId);
+          continue;
+        }
+        const rest = key.slice(prefixRoot.length);
+        const dotIdx = rest.indexOf(".");
+        if (dotIdx > 0) {
+          ids.add(rest.slice(0, dotIdx));
+        }
+      }
+    }
+    return Array.from(ids);
+  }
+
+  /**
+   * Lists all stored sessions across the requested agents in the workspace.
    *
    * Reads from per-agent stores (each store lazily loads from `globalState` on
    * first access via `ensureLoaded`). Callers should pass the full `agentIds`

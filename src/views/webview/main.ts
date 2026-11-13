@@ -127,6 +127,7 @@ export class WebviewController implements MessageHandler {
     this.messageList.setupDiffHeaderClickHandler();
     this.messageList.setupBlockFocusHandler();
     this.messageList.setupMessageFocusNavigation();
+    this.messageList.setupWelcomeActionHandler();
   }
 
   // -------------------------------------------------------------------

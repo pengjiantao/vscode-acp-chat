@@ -11,10 +11,16 @@ import { AgentPool } from "../acp/agent-pool";
 import { AuthManager } from "../acp/auth-manager";
 import {
   getAgent,
-  getFirstAvailableAgent,
+  getAgentInstaller,
   getAgentsWithStatus,
-  getMissingBuiltinAgents,
-  getNpmInstallCommand,
+  getFirstAvailableAgent,
+  getRegistryAgentsWithStatus,
+  getRegistryService,
+  invalidateAgentCache,
+  isAgentAvailable,
+  LEGACY_AGENT_ID_ALIASES,
+  resolveCanonicalAgentId,
+  type AgentWithStatus,
 } from "../acp/agents";
 import { DiffManager, LEGACY_SESSION } from "../acp/diff-manager";
 import { FileHandler } from "../acp/file-handler";
@@ -85,8 +91,8 @@ const EDIT_CUSTOM_AGENTS_PICK_BUTTON: vscode.QuickInputButton = {
 };
 
 const BROWSE_INSTALLABLE_AGENTS_BUTTON: vscode.QuickInputButton = {
-  iconPath: new vscode.ThemeIcon("add"),
-  tooltip: "Browse built-in agents that are not installed yet",
+  iconPath: new vscode.ThemeIcon("settings-gear"),
+  tooltip: "Manage / install agents from ACP Registry",
 };
 
 const OPEN_HOMEPAGE_ITEM_BUTTON: vscode.QuickInputButton = {
@@ -94,9 +100,24 @@ const OPEN_HOMEPAGE_ITEM_BUTTON: vscode.QuickInputButton = {
   tooltip: "Open official website",
 };
 
-const COPY_INSTALL_ITEM_BUTTON: vscode.QuickInputButton = {
-  iconPath: new vscode.ThemeIcon("copy"),
-  tooltip: "Copy npm install command",
+const INSTALL_AGENT_ITEM_BUTTON: vscode.QuickInputButton = {
+  iconPath: new vscode.ThemeIcon("cloud-download"),
+  tooltip: "Install agent",
+};
+
+const UPDATE_AGENT_ITEM_BUTTON: vscode.QuickInputButton = {
+  iconPath: new vscode.ThemeIcon("cloud-download"),
+  tooltip: "Update agent to latest version",
+};
+
+const UNINSTALL_AGENT_ITEM_BUTTON: vscode.QuickInputButton = {
+  iconPath: new vscode.ThemeIcon("trash"),
+  tooltip: "Uninstall managed agent",
+};
+
+const REFRESH_REGISTRY_PICK_BUTTON: vscode.QuickInputButton = {
+  iconPath: new vscode.ThemeIcon("refresh"),
+  tooltip: "Refresh ACP Registry",
 };
 
 /** Opens the Settings UI focused on the custom agents configuration. */
@@ -301,7 +322,13 @@ export class ChatViewProvider
     this.terminalHandler = new TerminalHandler();
 
     const savedAgentId = this.globalState.get<string>(SELECTED_AGENT_KEY);
-    this.activeAgentId = savedAgentId || getFirstAvailableAgent().id;
+    const resolvedSaved = savedAgentId
+      ? (getAgent(savedAgentId)?.id ?? savedAgentId)
+      : undefined;
+    if (resolvedSaved && savedAgentId && resolvedSaved !== savedAgentId) {
+      void this.globalState.update(SELECTED_AGENT_KEY, resolvedSaved);
+    }
+    this.activeAgentId = resolvedSaved || getFirstAvailableAgent()?.id || "";
     this.agentPool = agentPool;
 
     this.sessionManager = new LocalSessionManager((agentId) => {
@@ -458,12 +485,31 @@ export class ChatViewProvider
       switch (message.type) {
         case "ready": {
           if (this.openSessions.size === 0) {
-            await this.createNewSession(this.activeAgentId);
+            const candidate =
+              this.activeAgentId && isAgentAvailable(this.activeAgentId)
+                ? this.activeAgentId
+                : getFirstAvailableAgent()?.id;
+            if (candidate) {
+              this.activeAgentId = candidate;
+              await this.createNewSession(candidate);
+            } else {
+              this.postMessage({
+                type: "allSessions",
+                sessions: [],
+                activeSessionId: null,
+                hasAvailableAgents: getAgentsWithStatus(true).some(
+                  (a) => a.available
+                ),
+              });
+            }
           } else {
             this.postMessage({
               type: "allSessions",
               sessions: Array.from(this.openSessions.values()),
               activeSessionId: this.activeSessionId,
+              hasAvailableAgents: getAgentsWithStatus(true).some(
+                (a) => a.available
+              ),
             });
             if (this.activeSessionId) {
               this.sendSessionMetadata(
@@ -501,6 +547,16 @@ export class ChatViewProvider
           break;
         }
 
+        case "selectAgent": {
+          await this.showNewChatQuickPick();
+          break;
+        }
+
+        case "installAgents": {
+          this.showInstallableAgentsQuickPick();
+          break;
+        }
+
         case "sendMessage": {
           if (
             message.text !== undefined ||
@@ -528,10 +584,28 @@ export class ChatViewProvider
         case "getPromptHistory": {
           if (message.agentId) {
             try {
+              const canonicalId =
+                getAgent(message.agentId)?.id ??
+                resolveCanonicalAgentId(message.agentId);
+              let entries = await this.promptHistory.get(canonicalId);
+              if (entries.length === 0) {
+                for (const [legacyId, targetCanonical] of Object.entries(
+                  LEGACY_AGENT_ID_ALIASES
+                )) {
+                  if (targetCanonical === canonicalId) {
+                    const legacyEntries =
+                      await this.promptHistory.get(legacyId);
+                    if (legacyEntries.length > 0) {
+                      entries = legacyEntries;
+                      break;
+                    }
+                  }
+                }
+              }
               this.postMessage({
                 type: "promptHistory",
                 agentId: message.agentId,
-                entries: await this.promptHistory.get(message.agentId),
+                entries,
               });
             } catch (error) {
               console.warn("[PromptHistoryStore] Read failed:", error);
@@ -752,6 +826,7 @@ export class ChatViewProvider
     this.postMessage({
       type: "sessionCreated",
       session: tempSessionTab,
+      hasAvailableAgents: getAgentsWithStatus().some((a) => a.available),
     });
 
     const createPromise = (async (): Promise<SessionTab> => {
@@ -992,6 +1067,7 @@ export class ChatViewProvider
     this.postMessage({
       type: "sessionCreated",
       session: tempSessionTab,
+      hasAvailableAgents: getAgentsWithStatus().some((a) => a.available),
     });
 
     const forkPromise = (async (): Promise<SessionTab> => {
@@ -1305,12 +1381,20 @@ export class ChatViewProvider
     // has already completed, and a failure here leaves the user on the
     // welcome view (current behavior) rather than blocking the close.
     if (this.openSessions.size === 0) {
-      void this.createNewSession(closingAgentId).catch((err) => {
-        console.error(
-          `[Chat] Failed to auto-create replacement session for agent "${closingAgentId}":`,
-          err
-        );
-      });
+      const resolvedAgent = getAgent(closingAgentId);
+      const nextAgentId =
+        resolvedAgent?.source === "registry" &&
+        !isAgentAvailable(resolvedAgent.id)
+          ? getFirstAvailableAgent()?.id
+          : closingAgentId;
+      if (nextAgentId) {
+        void this.createNewSession(nextAgentId).catch((err) => {
+          console.error(
+            `[Chat] Failed to auto-create replacement session for agent "${nextAgentId}":`,
+            err
+          );
+        });
+      }
     }
   }
 
@@ -1339,8 +1423,35 @@ export class ChatViewProvider
     if (record?.title) {
       sessionTitle = record.title;
     }
-    const targetAgentId = agentId;
-    const initialAgentName = getAgent(targetAgentId)?.name || targetAgentId;
+    const resolvedAgent = getAgent(agentId);
+    const targetAgentId = resolvedAgent?.id ?? agentId;
+
+    if (
+      resolvedAgent?.source === "registry" &&
+      !isAgentAvailable(resolvedAgent.id)
+    ) {
+      if (resolvedAgent.supportedOnPlatform) {
+        const choice = await vscode.window.showWarningMessage(
+          `Agent "${resolvedAgent.name}" is not installed yet. Install it to resume this session?`,
+          "Install Agent",
+          "Cancel"
+        );
+        if (choice !== "Install Agent") {
+          return;
+        }
+        const ok = await this.installOrUpdateManagedAgent(resolvedAgent.id);
+        if (!ok || !isAgentAvailable(resolvedAgent.id)) {
+          return;
+        }
+      } else {
+        vscode.window.showWarningMessage(
+          `Agent "${resolvedAgent.name}" is not supported on this platform.`
+        );
+        return;
+      }
+    }
+
+    const initialAgentName = resolvedAgent?.name || targetAgentId;
 
     const sessionTab: SessionTab = {
       sessionId,
@@ -1477,11 +1588,19 @@ export class ChatViewProvider
         }
       }
 
-      // If no open sessions remain, auto-create a replacement
+      // If no open sessions remain, auto-create a replacement when an agent is usable
       if (this.openSessions.size === 0) {
-        void this.createNewSession(agentId).catch((err) => {
-          console.error("[Chat] Failed to auto-create replacement:", err);
-        });
+        const resolvedAgent = getAgent(agentId);
+        const nextAgentId =
+          resolvedAgent?.source === "registry" &&
+          !isAgentAvailable(resolvedAgent.id)
+            ? getFirstAvailableAgent()?.id
+            : agentId;
+        if (nextAgentId) {
+          void this.createNewSession(nextAgentId).catch((err) => {
+            console.error("[Chat] Failed to auto-create replacement:", err);
+          });
+        }
       }
     }
 
@@ -1491,9 +1610,9 @@ export class ChatViewProvider
 
   public async listAllSessions(): Promise<SessionInfo[]> {
     const cwd = getWorkspaceRoot();
-    const agentIds = getAgentsWithStatus()
-      .filter((a) => a.available)
-      .map((a) => a.id);
+    const catalogIds = getAgentsWithStatus().map((a) => a.id);
+    const storedIds = this.sessionManager.discoverStoredAgentIds();
+    const agentIds = Array.from(new Set([...catalogIds, ...storedIds]));
     return this.sessionManager.listAllSessions(cwd, agentIds);
   }
 
@@ -2461,7 +2580,22 @@ export class ChatViewProvider
       (this.globalState.get<AgentPreferences>(
         AGENT_PREFS_KEY
       ) as AgentPreferences) || {};
-    return all[agentId] || { configOptionValues: {}, starredModels: [] };
+    const canonicalId =
+      getAgent(agentId)?.id ?? resolveCanonicalAgentId(agentId);
+    if (all[canonicalId]) {
+      return all[canonicalId];
+    }
+    if (all[agentId]) {
+      return all[agentId];
+    }
+    for (const [legacyId, targetCanonical] of Object.entries(
+      LEGACY_AGENT_ID_ALIASES
+    )) {
+      if (targetCanonical === canonicalId && all[legacyId]) {
+        return all[legacyId];
+      }
+    }
+    return { configOptionValues: {}, starredModels: [] };
   }
 
   public async updateAgentPreference(
@@ -2473,11 +2607,29 @@ export class ChatViewProvider
         AGENT_PREFS_KEY
       ) as AgentPreferences) || {}),
     };
-    const current = all[agentId] || {
-      configOptionValues: {},
-      starredModels: [],
-    };
-    all[agentId] = updater(current);
+    const canonicalId =
+      getAgent(agentId)?.id ?? resolveCanonicalAgentId(agentId);
+    let current = all[canonicalId];
+    if (!current) {
+      if (all[agentId]) {
+        current = all[agentId];
+      } else {
+        for (const [legacyId, targetCanonical] of Object.entries(
+          LEGACY_AGENT_ID_ALIASES
+        )) {
+          if (targetCanonical === canonicalId && all[legacyId]) {
+            current = all[legacyId];
+            break;
+          }
+        }
+      }
+    }
+    all[canonicalId] = updater(
+      current || {
+        configOptionValues: {},
+        starredModels: [],
+      }
+    );
     await this.globalState.update(AGENT_PREFS_KEY, all);
   }
 
@@ -2791,30 +2943,155 @@ export class ChatViewProvider
     }
   }
 
-  public async showNewChatQuickPick(): Promise<void> {
-    const agents = getAgentsWithStatus();
-    const availableAgents = agents.filter((a) => a.available);
+  private getAgentIconPath(
+    agent: Pick<AgentWithStatus, "source" | "iconUris">
+  ): vscode.ThemeIcon | { light: vscode.Uri; dark: vscode.Uri } {
+    if (agent.source === "registry" && agent.iconUris) {
+      return agent.iconUris;
+    }
+    return new vscode.ThemeIcon("robot");
+  }
 
-    if (availableAgents.length === 0) {
-      const choice = await vscode.window.showWarningMessage(
-        "No available ACP agents found. Please install an agent CLI or configure custom agents in settings.",
-        "Browse installable agents"
+  public notifyAgentAvailabilityChanged(): void {
+    this.postMessage({
+      type: "agentAvailabilityChanged",
+      hasAvailableAgents: getAgentsWithStatus().some((a) => a.available),
+    });
+  }
+
+  private async installOrUpdateManagedAgent(agentId: string): Promise<boolean> {
+    const registry = getRegistryService();
+    const installer = getAgentInstaller();
+    const entry = registry?.getAgent(agentId);
+    if (!installer || !entry) {
+      vscode.window.showErrorMessage(
+        `Agent "${agentId}" metadata is not available in the current registry cache. Try refreshing the ACP Registry.`
       );
-      if (choice === "Browse installable agents") {
+      return false;
+    }
+
+    const existing = installer.getManifest(agentId)?.currentVersion;
+    const verb = existing ? "Updating" : "Installing";
+
+    try {
+      const record = await vscode.window.withProgress(
+        {
+          location: vscode.ProgressLocation.Notification,
+          title: `${verb} ${entry.name} v${entry.version}`,
+          cancellable: true,
+        },
+        (progress, token) =>
+          installer.installOrUpdate(entry, {
+            report: (u) => progress.report(u),
+            token,
+          })
+      );
+      invalidateAgentCache();
+      getAgentsWithStatus(true);
+      this.notifyAgentAvailabilityChanged();
+      vscode.window.showInformationMessage(
+        `${entry.name} v${record.version} is ready.`
+      );
+      return true;
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : String(err);
+      if (/cancelled/i.test(msg)) {
+        vscode.window.showInformationMessage(
+          `Cancelled ${verb.toLowerCase()} ${entry.name}.`
+        );
+      } else {
+        vscode.window.showErrorMessage(
+          `Failed to ${existing ? "update" : "install"} ${entry.name}: ${msg}`
+        );
+      }
+      return false;
+    }
+  }
+
+  private async uninstallManagedAgent(
+    agentId: string,
+    agentName: string
+  ): Promise<boolean> {
+    const installer = getAgentInstaller();
+    if (!installer) {
+      return false;
+    }
+    const confirm = await vscode.window.showWarningMessage(
+      `Uninstall managed agent "${agentName}"?`,
+      { modal: true },
+      "Uninstall"
+    );
+    if (confirm !== "Uninstall") {
+      return false;
+    }
+    try {
+      await installer.uninstallAgent(agentId);
+      invalidateAgentCache();
+      getAgentsWithStatus(true);
+      this.notifyAgentAvailabilityChanged();
+      vscode.window.showInformationMessage(`Uninstalled ${agentName}.`);
+      return true;
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : String(err);
+      vscode.window.showErrorMessage(
+        `Failed to uninstall ${agentName}: ${msg}`
+      );
+      return false;
+    }
+  }
+
+  public async showNewChatQuickPick(): Promise<void> {
+    type NewChatAgentItem = vscode.QuickPickItem & { id: string };
+
+    const buildItems = (): NewChatAgentItem[] =>
+      getAgentsWithStatus(true)
+        .filter((a) => a.available)
+        .map((a) => {
+          const versionTag = a.version ? `v${a.version}` : "";
+          const updateTag =
+            a.updateAvailable && a.latestVersion
+              ? `${versionTag} → v${a.latestVersion} available`
+              : versionTag;
+          const descParts = [updateTag, a.description].filter(Boolean);
+          const buttons: vscode.QuickInputButton[] = [];
+          if (a.custom) {
+            buttons.push(EDIT_CUSTOM_AGENT_ITEM_BUTTON);
+          } else if (a.updateAvailable) {
+            buttons.push(UPDATE_AGENT_ITEM_BUTTON);
+          }
+
+          return {
+            label: a.name,
+            description:
+              descParts.length > 0
+                ? descParts.join(" · ")
+                : a.custom
+                  ? "(Custom Agent)"
+                  : a.id,
+            id: a.id,
+            iconPath: this.getAgentIconPath(a),
+            buttons: buttons.length > 0 ? buttons : undefined,
+          };
+        });
+
+    const items = buildItems();
+
+    if (items.length === 0) {
+      const choice = await vscode.window.showWarningMessage(
+        "No installed ACP agents found. Install an agent from the ACP Registry or configure custom agents in settings.",
+        "Install Agents",
+        "Configure Custom Agents"
+      );
+      if (choice === "Install Agents") {
         this.showInstallableAgentsQuickPick();
+      } else if (choice === "Configure Custom Agents") {
+        void openCustomAgentsSettings();
       }
       return;
     }
 
-    const items = availableAgents.map((a) => ({
-      label: a.name,
-      description: a.description || (a.custom ? "(Custom Agent)" : a.id),
-      detail: a.args?.length ? `${a.command} ${a.args.join(" ")}` : a.command,
-      id: a.id,
-      buttons: a.custom ? [EDIT_CUSTOM_AGENT_ITEM_BUTTON] : undefined,
-    }));
-
-    const quickPick = vscode.window.createQuickPick<(typeof items)[number]>();
+    const quickPick = vscode.window.createQuickPick<NewChatAgentItem>();
+    let disposed = false;
     quickPick.items = items;
     quickPick.placeholder = "Select an AI agent to start a new session";
     quickPick.title = "VSCode ACP: New Session";
@@ -2844,10 +3121,15 @@ export class ChatViewProvider
       }
     });
 
-    quickPick.onDidTriggerItemButton((e) => {
+    quickPick.onDidTriggerItemButton(async (e) => {
       if (e.button === EDIT_CUSTOM_AGENT_ITEM_BUTTON) {
         quickPick.hide();
         void openCustomAgentsSettings();
+      } else if (e.button === UPDATE_AGENT_ITEM_BUTTON) {
+        const updated = await this.installOrUpdateManagedAgent(e.item.id);
+        if (updated && !disposed) {
+          quickPick.items = buildItems();
+        }
       }
     });
 
@@ -2858,91 +3140,252 @@ export class ChatViewProvider
       }
     });
 
-    quickPick.onDidHide(() => quickPick.dispose());
+    quickPick.onDidHide(() => {
+      disposed = true;
+      quickPick.dispose();
+    });
     quickPick.show();
   }
 
   /**
-   * Shows built-in agents that are not installed on this machine, each with
-   * buttons to open the official website and copy the npm install command
-   * (when available). A title-bar edit button opens the custom agents settings.
+   * Shows registry-managed agents organized by update availability,
+   * installability, and installed status, with icons, one-click install/update,
+   * uninstall, and manual registry refresh.
    */
   public showInstallableAgentsQuickPick(): void {
-    const missing = getMissingBuiltinAgents();
-
-    if (missing.length === 0) {
-      vscode.window.showInformationMessage(
-        "All built-in agents are installed or replaced by custom agents. You can add more custom agents in settings."
-      );
-      return;
-    }
-
     type InstallableAgentItem = vscode.QuickPickItem & {
-      agentId: string;
+      agentId?: string;
       homepage?: string;
-      npmInstallCommand?: string;
+      action?: "install" | "update" | "none";
     };
 
-    const items: InstallableAgentItem[] = missing.map((a) => {
-      const npmInstallCommand = getNpmInstallCommand(a);
-      return {
-        label: a.name,
-        description: a.description || a.id,
-        detail: npmInstallCommand ?? a.homepage,
-        agentId: a.id,
-        homepage: a.homepage,
-        npmInstallCommand,
-        buttons: [
-          ...(a.homepage ? [OPEN_HOMEPAGE_ITEM_BUTTON] : []),
-          ...(npmInstallCommand ? [COPY_INSTALL_ITEM_BUTTON] : []),
-        ],
+    const buildItems = (): InstallableAgentItem[] => {
+      const allRegistry = getRegistryAgentsWithStatus(true);
+      if (allRegistry.length === 0) {
+        return [
+          {
+            label: "$(cloud-download) No registry agents cached yet",
+            description:
+              "Click Refresh in the title bar to fetch the ACP Registry",
+            action: "none",
+          },
+        ];
+      }
+
+      const toItem = (
+        a: AgentWithStatus,
+        action: "install" | "update" | "none",
+        statusTag: string
+      ): InstallableAgentItem => {
+        const buttons: vscode.QuickInputButton[] = [];
+        if (action === "update") {
+          buttons.push(UPDATE_AGENT_ITEM_BUTTON);
+        } else if (action === "install") {
+          buttons.push(INSTALL_AGENT_ITEM_BUTTON);
+        }
+        if (a.homepage) {
+          buttons.push(OPEN_HOMEPAGE_ITEM_BUTTON);
+        }
+        if (a.version) {
+          buttons.push(UNINSTALL_AGENT_ITEM_BUTTON);
+        }
+
+        const versionDesc =
+          action === "update" && a.version && a.latestVersion
+            ? `v${a.version} → v${a.latestVersion}`
+            : a.latestVersion
+              ? `v${a.latestVersion}`
+              : a.version
+                ? `v${a.version}`
+                : "";
+
+        return {
+          label: a.name,
+          description: [statusTag, versionDesc, a.description]
+            .filter(Boolean)
+            .join(" · "),
+          detail:
+            action === "none" && !a.supportedOnPlatform
+              ? "Not available for this OS/architecture"
+              : a.distributionType
+                ? `Distribution: ${a.distributionType}`
+                : a.homepage,
+          agentId: a.id,
+          homepage: a.homepage,
+          action,
+          iconPath: this.getAgentIconPath(a),
+          buttons,
+        };
       };
-    });
+
+      const updates = allRegistry.filter(
+        (a) => a.updateAvailable && a.supportedOnPlatform
+      );
+      const availableToInstall = allRegistry.filter(
+        (a) => !a.available && a.supportedOnPlatform
+      );
+      const upToDate = allRegistry.filter(
+        (a) => a.available && !a.updateAvailable && a.supportedOnPlatform
+      );
+      const unsupported = allRegistry.filter((a) => !a.supportedOnPlatform);
+
+      const result: InstallableAgentItem[] = [];
+
+      if (updates.length > 0) {
+        result.push({
+          label: "Updates Available",
+          kind: vscode.QuickPickItemKind.Separator,
+        });
+        result.push(
+          ...updates.map((a) => toItem(a, "update", "Update available"))
+        );
+      }
+
+      if (upToDate.length > 0) {
+        result.push({
+          label: "Installed (Up to Date)",
+          kind: vscode.QuickPickItemKind.Separator,
+        });
+        result.push(...upToDate.map((a) => toItem(a, "none", "Installed")));
+      }
+
+      if (availableToInstall.length > 0) {
+        result.push({
+          label: "Available to Install",
+          kind: vscode.QuickPickItemKind.Separator,
+        });
+        result.push(
+          ...availableToInstall.map((a) =>
+            toItem(
+              a,
+              "install",
+              a.version ? "Repair (missing binary)" : "Not installed"
+            )
+          )
+        );
+      }
+
+      if (unsupported.length > 0) {
+        result.push({
+          label: "Unsupported on This Platform",
+          kind: vscode.QuickPickItemKind.Separator,
+        });
+        result.push(
+          ...unsupported.map((a) => toItem(a, "none", "Unsupported"))
+        );
+      }
+
+      return result;
+    };
 
     const quickPick = vscode.window.createQuickPick<InstallableAgentItem>();
-    quickPick.items = items;
+    let disposed = false;
+    quickPick.items = buildItems();
     quickPick.placeholder =
-      "Built-in agents not detected in $PATH — use the buttons to open the official site or copy the install command";
-    quickPick.title = "VSCode ACP: Install Agents";
-    quickPick.buttons = [EDIT_CUSTOM_AGENTS_PICK_BUTTON];
+      "Select an ACP Registry agent to install, update, or manage";
+    quickPick.title = "VSCode ACP: Install & Update Agents";
+    quickPick.buttons = [
+      REFRESH_REGISTRY_PICK_BUTTON,
+      EDIT_CUSTOM_AGENTS_PICK_BUTTON,
+    ];
     quickPick.matchOnDescription = true;
+
+    const refreshItemsIfOpen = (): void => {
+      if (!disposed) {
+        quickPick.items = buildItems();
+      }
+    };
 
     quickPick.onDidTriggerItemButton(async (e) => {
       if (e.button === OPEN_HOMEPAGE_ITEM_BUTTON && e.item.homepage) {
         await vscode.env.openExternal(vscode.Uri.parse(e.item.homepage));
       } else if (
-        e.button === COPY_INSTALL_ITEM_BUTTON &&
-        e.item.npmInstallCommand
+        (e.button === INSTALL_AGENT_ITEM_BUTTON ||
+          e.button === UPDATE_AGENT_ITEM_BUTTON) &&
+        e.item.agentId
       ) {
-        await vscode.env.clipboard.writeText(e.item.npmInstallCommand);
-        vscode.window.showInformationMessage(
-          `Copied to clipboard: ${e.item.npmInstallCommand}`
+        const ok = await this.installOrUpdateManagedAgent(e.item.agentId);
+        if (ok) {
+          refreshItemsIfOpen();
+        }
+      } else if (e.button === UNINSTALL_AGENT_ITEM_BUTTON && e.item.agentId) {
+        const ok = await this.uninstallManagedAgent(
+          e.item.agentId,
+          e.item.label
         );
+        if (ok) {
+          refreshItemsIfOpen();
+        }
       }
     });
 
-    quickPick.onDidTriggerButton(() => {
-      quickPick.hide();
-      void openCustomAgentsSettings();
+    quickPick.onDidTriggerButton(async (button) => {
+      if (button === REFRESH_REGISTRY_PICK_BUTTON) {
+        const registry = getRegistryService();
+        if (!registry) {
+          return;
+        }
+        quickPick.busy = true;
+        try {
+          const syncResult = await registry.sync();
+          invalidateAgentCache();
+          refreshItemsIfOpen();
+          if (!syncResult.ok) {
+            void vscode.window.showWarningMessage(
+              `Failed to refresh ACP registry: ${syncResult.error ?? "Unknown error"}`
+            );
+          }
+        } finally {
+          if (!disposed) {
+            quickPick.busy = false;
+          }
+        }
+      } else if (button === EDIT_CUSTOM_AGENTS_PICK_BUTTON) {
+        quickPick.hide();
+        void openCustomAgentsSettings();
+      }
     });
 
-    quickPick.onDidAccept(() => {
+    quickPick.onDidAccept(async () => {
       const selected = quickPick.selectedItems[0];
-      quickPick.hide();
-      if (!selected) {
+      if (!selected || !selected.agentId) {
+        if (selected?.label.includes("No registry agents cached yet")) {
+          const registry = getRegistryService();
+          if (registry) {
+            quickPick.busy = true;
+            try {
+              const syncResult = await registry.sync();
+              invalidateAgentCache();
+              refreshItemsIfOpen();
+              if (!syncResult.ok) {
+                void vscode.window.showWarningMessage(
+                  `Failed to refresh ACP registry: ${syncResult.error ?? "Unknown error"}`
+                );
+              }
+            } finally {
+              if (!disposed) {
+                quickPick.busy = false;
+              }
+            }
+          }
+        }
         return;
       }
-      if (selected.npmInstallCommand) {
-        void vscode.env.clipboard.writeText(selected.npmInstallCommand);
-        vscode.window.showInformationMessage(
-          `Copied to clipboard: ${selected.npmInstallCommand}`
-        );
+
+      if (selected.action === "install" || selected.action === "update") {
+        const ok = await this.installOrUpdateManagedAgent(selected.agentId);
+        if (ok) {
+          refreshItemsIfOpen();
+        }
       } else if (selected.homepage) {
         void vscode.env.openExternal(vscode.Uri.parse(selected.homepage));
       }
     });
 
-    quickPick.onDidHide(() => quickPick.dispose());
+    quickPick.onDidHide(() => {
+      disposed = true;
+      quickPick.dispose();
+    });
     quickPick.show();
   }
 
@@ -3088,6 +3531,9 @@ export class ChatViewProvider
       vscode.Uri.joinPath(this.extensionUri, "media", "codicon.css")
     );
 
+    const hasAvailableAgents = getAgentsWithStatus().some((a) => a.available);
+    const hideWelcomeActions = hasAvailableAgents && this.openSessions.size > 0;
+
     return `<!DOCTYPE html>
 <html lang="en">
 <head>
@@ -3101,10 +3547,14 @@ export class ChatViewProvider
   <title>VSCode ACP Chat</title>
 </head>
 <body>
-  <div id="welcome-view" class="welcome-view" role="main" aria-label="Welcome">
+  <div id="welcome-view" class="welcome-view" data-has-available-agents="${hasAvailableAgents}" role="main" aria-label="Welcome">
     <div class="welcome-logo" style="mask-image: url(${logoUri}); -webkit-mask-image: url(${logoUri});" role="img" aria-label="VSCode ACP Logo"></div>
     <h3>Welcome to VSCode ACP</h3>
     <p>Chat with AI coding agents directly in VS Code.</p>
+    <div class="welcome-actions"${hideWelcomeActions ? ' style="display: none;"' : ""}>
+      <button type="button" class="welcome-action-btn" data-welcome-action="installAgents">Install / Manage Agents</button>
+      <button type="button" class="welcome-action-btn" data-welcome-action="selectAgent">Select Agent</button>
+    </div>
   </div>
 
   <div id="agent-plan-container"></div>

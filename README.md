@@ -30,14 +30,11 @@
 
 ### Prerequisites
 
-You need at least one ACP-compatible agent installed and available in your `$PATH`:
-
-- **[OpenCode](https://github.com/sst/opencode)**: `pnpm add -g opencode`
-- **[Claude Code](https://claude.ai/code)**: `npm install -g @anthropic-ai/claude-code`
-- **[Gemini CLI](https://github.com/google/gemini-cli)**: `npm install -g @google/gemini-cli`
+- **VS Code** (`^1.74.0`)
+- Built-in ACP agents are downloaded and managed directly by the extension from the [ACP Registry](https://github.com/agentclientprotocol/registry) (`ACP: Install or Update Agents`). No manual `$PATH` installation is required for binary-distributed agents; agents distributed via `npx` or `uvx` only require Node.js (`npm`) or `uv` respectively when installing.
 
 > [!IMPORTANT]
-> Ensure you have completed the agent's login/authentication setup before connecting via VS Code.
+> Some agents still require completing their login/authentication flow on first use (via terminal auth or browser OAuth).
 
 ### Installation
 
@@ -65,40 +62,24 @@ Unreadable files are preserved with a `.corrupt-...` suffix and new prompts cont
 
 ## 🛠️ Configuration
 
-The extension automatically detects installed agents by checking your system's `$PATH` for the following commands:
+Built-in agents, versions, icons, and installation manifests are fetched automatically in the background from the configured ACP Registry repository (`vscode-acp-chat.registryUrl`), cached locally under extension global storage, and updated incrementally. You can browse, install, update, or uninstall built-in agents using **`ACP: Install or Update Agents`** (`vscode-acp-chat.installAgents`).
 
-| Agent          | Command                                     | Detection      |
-| -------------- | ------------------------------------------- | -------------- |
-| OpenCode       | `opencode acp`                              | Checks `$PATH` |
-| Claude Code    | `npx @agentclientprotocol/claude-agent-acp` | Checks `$PATH` |
-| Codex CLI      | `npx @agentclientprotocol/codex-acp`        | Checks `$PATH` |
-| CodeBuddy Code | `codebuddy --acp`                           | Checks `$PATH` |
-| Gemini CLI     | `gemini --acp`                              | Checks `$PATH` |
-| Goose          | `goose acp`                                 | Checks `$PATH` |
-| Amp            | `amp acp`                                   | Checks `$PATH` |
-| Aider          | `aider --acp`                               | Checks `$PATH` |
-| Augment Code   | `augment acp`                               | Checks `$PATH` |
-| Kimi CLI       | `kimi --acp`                                | Checks `$PATH` |
-| Mistral Vibe   | `vibe acp`                                  | Checks `$PATH` |
-| OpenHands      | `openhands acp`                             | Checks `$PATH` |
-| Qwen Code      | `qwen --acp`                                | Checks `$PATH` |
-| Kiro CLI       | `kiro-cli acp`                              | Checks `$PATH` |
-| Cursor Cli     | `agent acp`                                 | Checks `$PATH` |
-| Qoder          | `qoder --acp`                               | Checks `$PATH` |
-| Qoder CN       | `qodercn --acp`                             | Checks `$PATH` |
+- Managed registry agents run in isolated extension storage (`versions/<version>/`) and do **not** read local `$PATH` installations.
+- When updating to a newer agent version, the extension keeps at most one most recent previous version and automatically cleans up older versions.
 
 ### Settings
 
-| Setting                                      | Type       | Default | Description                                                                                                                                                                                                         |
-| -------------------------------------------- | ---------- | ------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `vscode-acp-chat.enableDiffSummary`          | `boolean`  | `true`  | Enable the collective diff summary for file modifications.                                                                                                                                                          |
-| `vscode-acp-chat.passMcpServers`             | `boolean`  | `true`  | Pass MCP server configurations to the agent via ACP `newSession`/`loadSession` requests.                                                                                                                            |
-| `vscode-acp-chat.enableDocumentSync`         | `boolean`  | `true`  | Send document open/close/change/save/focus notifications to the ACP agent.                                                                                                                                          |
-| `vscode-acp-chat.debug`                      | `boolean`  | `false` | Enable debug logging for raw ACP session update events.                                                                                                                                                             |
-| `vscode-acp-chat.enablePersistentSessions`   | `boolean`  | `true`  | Persist session history across VS Code restarts.                                                                                                                                                                    |
-| `vscode-acp-chat.sessionRetentionDays`       | `number`   | `30`    | Automatically remove persisted sessions older than this many days.                                                                                                                                                  |
-| `vscode-acp-chat.maxSessionsPerAgent`        | `number`   | `300`   | Maximum number of persisted sessions to keep per agent (keeps the newest).                                                                                                                                          |
-| `vscode-acp-chat.autoApprovePermissionKinds` | `string[]` | `[]`    | Tool kinds (`read`, `edit`, `delete`, `move`, `search`, `execute`, `think`, `fetch`, `switch_mode`, `other`) that are automatically approved without a permission dialog. An empty array asks for every permission. |
+| Setting                                      | Type       | Default                                               | Description                                                                                                                                                                                                         |
+| -------------------------------------------- | ---------- | ----------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `vscode-acp-chat.registryUrl`                | `string`   | `https://github.com/agentclientprotocol/registry.git` | Git repository URL used to sync official ACP agent metadata, installation methods, and icons.                                                                                                                       |
+| `vscode-acp-chat.enableDiffSummary`          | `boolean`  | `true`                                                | Enable the collective diff summary for file modifications.                                                                                                                                                          |
+| `vscode-acp-chat.passMcpServers`             | `boolean`  | `true`                                                | Pass MCP server configurations to the agent via ACP `newSession`/`loadSession` requests.                                                                                                                            |
+| `vscode-acp-chat.enableDocumentSync`         | `boolean`  | `true`                                                | Send document open/close/change/save/focus notifications to the ACP agent.                                                                                                                                          |
+| `vscode-acp-chat.debug`                      | `boolean`  | `false`                                               | Enable debug logging for raw ACP session update events.                                                                                                                                                             |
+| `vscode-acp-chat.enablePersistentSessions`   | `boolean`  | `true`                                                | Persist session history across VS Code restarts.                                                                                                                                                                    |
+| `vscode-acp-chat.sessionRetentionDays`       | `number`   | `30`                                                  | Automatically remove persisted sessions older than this many days.                                                                                                                                                  |
+| `vscode-acp-chat.maxSessionsPerAgent`        | `number`   | `300`                                                 | Maximum number of persisted sessions to keep per agent (keeps the newest).                                                                                                                                          |
+| `vscode-acp-chat.autoApprovePermissionKinds` | `string[]` | `[]`                                                  | Tool kinds (`read`, `edit`, `delete`, `move`, `search`, `execute`, `think`, `fetch`, `switch_mode`, `other`) that are automatically approved without a permission dialog. An empty array asks for every permission. |
 
 ### Process Isolation Modes
 
@@ -156,7 +137,7 @@ You can add custom agents via VS Code settings:
 | `env`     | `object`   | No       | Environment variables                  |
 
 > [!NOTE]
-> Custom agents with the same `id` as a built-in agent will **replace** the built-in configuration.
+> Custom agent `id` values must be unique and **cannot** conflict with or override built-in ACP Registry agent IDs. Conflicting entries are ignored with a warning so built-in agents remain intact.
 
 ## 👨‍💻 Development
 
