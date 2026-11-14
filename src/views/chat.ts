@@ -40,6 +40,7 @@ import {
 import { extractMentions } from "../utils/mention-serializer";
 import { AsyncSerialQueue, AsyncSerialProcessor } from "../utils/async-queue";
 import { withTimeout } from "../utils/async";
+import { toLf } from "../utils/text";
 import { DesktopNotificationHandler } from "../notifications/handler";
 import type { DesktopNotificationSpec } from "../notifications/spec";
 import {
@@ -401,8 +402,11 @@ export class ChatViewProvider
           changes: changes.map((c) => ({
             path: c.path,
             relativePath: vscode.workspace.asRelativePath(c.path),
-            oldText: c.oldText,
-            newText: c.newText,
+            // Normalize both sides for display: the original keeps its raw
+            // bytes inside DiffManager for rollback, and CRLF would otherwise
+            // leave a trailing \r on every rendered diff line.
+            oldText: c.oldText === null ? null : toLf(c.oldText),
+            newText: toLf(c.newText),
             status: c.status,
           })),
         });

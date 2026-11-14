@@ -7,6 +7,27 @@ import {
   type WriteTextFileResponse,
 } from "@agentclientprotocol/sdk/unstable";
 import type { DiffManager } from "./diff-manager";
+import { applyEol, toLf } from "../utils/text";
+
+/**
+ * Line ending to write with: whatever the file already uses, or the
+ * `files.eol` preference (platform default when set to `auto`) when the file
+ * has no line ending to learn from yet.
+ */
+function resolveEol(previousContent: string | null, uri: vscode.Uri): string {
+  // Only trust the existing file when it actually contains a line ending;
+  // empty and single-line files carry no signal.
+  if (previousContent !== null && previousContent.includes("\n")) {
+    return previousContent.includes("\r\n") ? "\r\n" : "\n";
+  }
+  const configured = vscode.workspace
+    .getConfiguration("files", uri)
+    .get<string>("eol", "auto");
+  if (configured === "\r\n" || configured === "\n") {
+    return configured;
+  }
+  return process.platform === "win32" ? "\r\n" : "\n";
+}
 
 /**
  * Handles ACP `readTextFile` / `writeTextFile` requests against the VS Code
@@ -115,6 +136,10 @@ export class FileHandler {
         }
       }
 
+      // Agents match edit targets against this text, so expose LF only and let
+      // handleWriteTextFile restore the file's own line endings on write.
+      content = toLf(content);
+
       // Optional line-range slicing (0-based, like the ACP spec).
       if (params.line !== undefined || params.limit !== undefined) {
         const lines = content.split("\n");
@@ -177,16 +202,22 @@ export class FileHandler {
         this.lastFileContents.set(params.path, null);
       }
 
-      // 4. Encode and write the new content (overwrites if the file exists).
-      const content = this.textEncoder.encode(params.content);
-      await vscode.workspace.fs.writeFile(uri, content);
+      // 4. Write the new content using the file's own line endings; agents
+      // edit in LF, so a CRLF file would otherwise silently switch to LF.
+      const written = applyEol(params.content, resolveEol(oldContent, uri));
+      await vscode.workspace.fs.writeFile(
+        uri,
+        this.textEncoder.encode(written)
+      );
 
       // 5. Record the change so the diff view / rollback can present it.
+      // `oldContent` stays raw so rollback restores the original bytes, while
+      // `written` matches the file on disk so the diff lines up.
       this.diffManager.recordChange(
         params.sessionId,
         params.path,
         oldContent,
-        params.content
+        written
       );
 
       return {};
