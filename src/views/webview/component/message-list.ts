@@ -8,6 +8,7 @@ import type {
   ExtensionMessage,
   Mention,
   MessageListElements,
+  NoticeMessage,
   StreamChunkMessage,
   ThoughtChunkMessage,
   Tool,
@@ -24,6 +25,7 @@ import { TextBlock } from "../block/text-block";
 import { ToolBlock } from "../block/tool-block";
 import { ElicitationBlock } from "../block/elicitation-block";
 import { CompactionBlock } from "../block/compaction-block";
+import { NoticeBlock } from "../block/notice-block";
 import { renderUserMarkdown } from "../user-markdown";
 
 /**
@@ -41,6 +43,13 @@ import { getRequiredElement } from "../widget/dom";
 
 const NESTED_SCROLL_SELECTOR =
   ".diff-content, .tool-output, .diff-summary-list, .detail-input, .thought-content";
+
+/**
+ * Maximum number of notice blocks kept per session. Notices are transient
+ * hints, so the oldest is dropped once the cap is reached to keep a bursty
+ * agent from flooding the transcript.
+ */
+const MAX_NOTICE_BLOCKS = 5;
 
 type MessageType = "user" | "assistant" | "error";
 
@@ -140,6 +149,7 @@ export class MessageListComponent implements MessageHandler {
         "thoughtChunk",
         "toolCallStart",
         "toolCallComplete",
+        "notice",
         "compactionUpdate",
         "compactionChunk",
         "elicitationRequest",
@@ -518,6 +528,11 @@ export class MessageListComponent implements MessageHandler {
         if (source) {
           for (const node of Array.from(source.containerEl.childNodes)) {
             if (node === source.loadingPlaceholderEl) continue;
+            // Notices are live hints, not transcript content — a forked
+            // session must not inherit them.
+            if ((node as HTMLElement).classList?.contains("block-notice")) {
+              continue;
+            }
             target.containerEl.appendChild(node.cloneNode(true));
           }
           target.availableCommands = [...source.availableCommands];
@@ -556,6 +571,8 @@ export class MessageListComponent implements MessageHandler {
         return this.handleToolCallStart(session, msg);
       case "toolCallComplete":
         return this.handleToolCallComplete(session, msg);
+      case "notice":
+        return this.handleNotice(session, msg);
       case "compactionUpdate":
         return this.handleCompactionUpdate(session, msg);
       case "compactionChunk":
@@ -737,6 +754,51 @@ export class MessageListComponent implements MessageHandler {
       if (session.sessionId === (this.activeSessionId || "default")) {
         this.scrollToBottom();
       }
+    }
+  }
+
+  // -------------------------------------------------------------------
+  // Notice blocks
+  // -------------------------------------------------------------------
+
+  /**
+   * Append a transient notice block to the session transcript.
+   *
+   * Notices are live, non-history hints: they are not stored in the session
+   * state, are never replayed by `session/load`, and vanish with the
+   * container on `sessionClear`. Once a session holds {@link MAX_NOTICE_BLOCKS}
+   * blocks, the oldest is removed so a chatty agent cannot flood the view.
+   */
+  private handleNotice(session: SessionMessageState, msg: NoticeMessage): void {
+    const existing = session.containerEl.querySelectorAll(".block-notice");
+    if (existing.length >= MAX_NOTICE_BLOCKS) {
+      existing[0].remove();
+    }
+
+    const block = new NoticeBlock(this.ctx, () => {
+      // Dismissing the only content must bring the welcome view back, so the
+      // container visibility has to be recomputed here too.
+      if (session.sessionId === (this.activeSessionId || "default")) {
+        this.updateViewState();
+      }
+    });
+    session.containerEl.appendChild(block.element);
+    const isActive = session.sessionId === (this.activeSessionId || "default");
+    if (isActive) {
+      // A notice can be the very first content of a session. Reveal the
+      // container before filling the live region, otherwise the text is
+      // written into a `display:none` subtree and may not be announced.
+      this.updateViewState();
+    }
+    block.setContent({
+      severity: msg.severity,
+      title: msg.title,
+      description: msg.description,
+    });
+    if (isActive) {
+      // Never force: a hint must not yank the user out of scrollback or
+      // re-enable auto-scroll while they are reading history.
+      this.scrollToBottom();
     }
   }
 

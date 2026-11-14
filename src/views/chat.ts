@@ -2075,6 +2075,18 @@ export class ChatViewProvider
         );
         this.sendContextUsage(agentId, sessionId);
       }
+    } else if (update.sessionUpdate === "notice") {
+      // Notices are live, non-history hints (see ACP RFD "Session Notices").
+      // Forward as-is; they are never recorded in session metadata or replayed
+      // by session/load.
+      this.postMessage({
+        type: "notice",
+        agentId,
+        sessionId,
+        severity: update.severity,
+        title: update.title,
+        description: update.description ?? undefined,
+      });
     } else if (update.sessionUpdate === "compaction_update") {
       // Preserve the protocol patch semantics for `summary`: omitted keeps
       // the current summary, null clears it, an array replaces it.

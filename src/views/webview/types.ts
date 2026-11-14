@@ -420,6 +420,23 @@ export interface ToolCallCompleteMessage {
   duration?: number;
 }
 
+/**
+ * A live, user-facing hint from an ACP `notice` session update.
+ *
+ * Notices are fire-and-forget events, not session history: they are never
+ * persisted or replayed by `session/load`. `severity` is a protocol string
+ * (“info” / “warning” / “error”, or a custom value); unknown values are
+ * rendered like `info`.
+ */
+export interface NoticeMessage {
+  type: "notice";
+  agentId: string;
+  sessionId: string;
+  severity: string;
+  title: string;
+  description?: string;
+}
+
 export interface CompactionUpdateMessage {
   type: "compactionUpdate";
   agentId: string;
@@ -601,6 +618,7 @@ export type ExtensionMessage =
   | UserMessageMessage
   | ToolCallStartMessage
   | ToolCallCompleteMessage
+  | NoticeMessage
   | CompactionUpdateMessage
   | CompactionChunkMessage
   | ModeUpdateMessage

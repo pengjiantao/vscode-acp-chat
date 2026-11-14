@@ -16,6 +16,7 @@ import type {
   WebviewElements,
   Mention,
   CompactionUpdateMessage,
+  NoticeMessage,
   ElicitationRequestMessage,
 } from "../views/webview/types";
 import { ansiToHtml, hasAnsiCodes } from "../views/webview/ansi-render";
@@ -7519,6 +7520,269 @@ suite("Webview", () => {
       assert.strictEqual(
         (el.querySelector(".compaction-error") as HTMLElement).hidden,
         true
+      );
+    });
+  });
+
+  suite("Notice Blocks", () => {
+    let dom: JSDOM;
+    let document: Document;
+    let window: DOMWindow;
+    let controller: WebviewController;
+
+    setup(() => {
+      dom = new JSDOM(createWebviewHTML(), {
+        runScripts: "dangerously",
+        url: "https://localhost",
+      });
+      document = dom.window.document;
+      window = dom.window;
+      (global as any).Node = window.Node;
+      (global as any).NodeFilter = window.NodeFilter;
+      controller = new WebviewController(
+        createMockVsCodeApi(),
+        document,
+        window as unknown as Window
+      );
+    });
+
+    teardown(() => {
+      dom.window.close();
+    });
+
+    function establishSession(): void {
+      controller.handleMessage({
+        type: "sessionCreated",
+        session: {
+          sessionId: "session-1",
+          agentId: "test-agent",
+          agentName: "Test Agent",
+          title: "Test Session",
+        },
+      });
+    }
+
+    function noticeBlocks(): NodeListOf<HTMLElement> {
+      return document.querySelectorAll(".block-notice");
+    }
+
+    function notice(overrides: Partial<NoticeMessage>): NoticeMessage {
+      return {
+        type: "notice",
+        agentId: "test-agent",
+        sessionId: "session-1",
+        severity: "info",
+        title: "Heads up",
+        ...overrides,
+      };
+    }
+
+    test("renders title and description as plain text", () => {
+      establishSession();
+      controller.handleMessage(
+        notice({
+          title: "<img src=x onerror=alert(1)>",
+          description: "<b>not bold</b>\nsecond line",
+        })
+      );
+
+      const blocks = noticeBlocks();
+      assert.strictEqual(blocks.length, 1);
+      const el = blocks[0];
+      assert.strictEqual(
+        el.querySelector(".notice-title")?.textContent,
+        "<img src=x onerror=alert(1)>"
+      );
+      assert.strictEqual(
+        el.querySelector(".notice-description")?.textContent,
+        "<b>not bold</b>\nsecond line"
+      );
+      assert.strictEqual(
+        el.querySelector(".notice-title img"),
+        null,
+        "agent-supplied HTML must never be parsed"
+      );
+      assert.ok(el.classList.contains("notice-info"));
+      assert.ok(el.querySelector(".notice-icon .codicon-info"));
+    });
+
+    test("maps warning and error severities to their own styles", () => {
+      establishSession();
+      controller.handleMessage(
+        notice({ severity: "warning", title: "Careful" })
+      );
+      controller.handleMessage(notice({ severity: "error", title: "Failed" }));
+
+      const blocks = noticeBlocks();
+      assert.strictEqual(blocks.length, 2);
+      assert.ok(blocks[0].classList.contains("notice-warning"));
+      assert.ok(blocks[0].querySelector(".codicon-warning"));
+      assert.ok(blocks[1].classList.contains("notice-error"));
+      assert.ok(blocks[1].querySelector(".codicon-error"));
+    });
+
+    test("falls back to info styling for unknown severities", () => {
+      establishSession();
+      controller.handleMessage(
+        notice({ severity: "_custom", title: "Custom" })
+      );
+
+      const el = noticeBlocks()[0];
+      assert.ok(el.classList.contains("notice-info"));
+      assert.ok(el.querySelector(".codicon-info"));
+    });
+
+    test("dismiss button removes the block", () => {
+      establishSession();
+      controller.handleMessage(notice({}));
+      assert.strictEqual(noticeBlocks().length, 1);
+
+      (
+        noticeBlocks()[0].querySelector(".notice-dismiss") as HTMLElement
+      ).click();
+
+      assert.strictEqual(noticeBlocks().length, 0);
+    });
+
+    test("keeps at most five blocks per session and drops the oldest", () => {
+      establishSession();
+      for (let i = 1; i <= 6; i += 1) {
+        controller.handleMessage(notice({ title: `notice-${i}` }));
+      }
+
+      const titles = Array.from(noticeBlocks()).map(
+        (el) => el.querySelector(".notice-title")?.textContent
+      );
+      assert.deepStrictEqual(titles, [
+        "notice-2",
+        "notice-3",
+        "notice-4",
+        "notice-5",
+        "notice-6",
+      ]);
+    });
+
+    test("fork (sessionCopy) does not clone notices into the new session", () => {
+      establishSession();
+      controller.handleMessage(notice({}));
+
+      controller.handleMessage({
+        type: "sessionCopy",
+        sourceSessionId: "session-1",
+        targetSessionId: "session-2",
+        agentId: "test-agent",
+        agentName: "Test Agent",
+      });
+
+      assert.strictEqual(
+        noticeBlocks().length,
+        1,
+        "the forked session must not inherit live notices"
+      );
+    });
+
+    test("routes a notice to its owning session, not the active tab", () => {
+      establishSession();
+      controller.handleMessage({
+        type: "sessionCreated",
+        session: {
+          sessionId: "session-2",
+          agentId: "test-agent",
+          agentName: "Test Agent",
+          title: "Background Session",
+        },
+      });
+
+      // `sessionCreated` auto-selects the new tab; switch back so session-2 is
+      // genuinely a background session when the notice arrives.
+      controller.handleMessage({
+        type: "activeSessionChanged",
+        sessionId: "session-1",
+      });
+
+      const backgroundContainer = document.querySelector<HTMLElement>(
+        '.session-messages-content[data-session-id="session-2"]'
+      );
+      const activeContainer = document.querySelector<HTMLElement>(
+        '.session-messages-content[data-session-id="session-1"]'
+      );
+      assert.strictEqual(
+        activeContainer?.style.display,
+        "flex",
+        "session-1 should be the active tab"
+      );
+      assert.strictEqual(
+        backgroundContainer?.style.display,
+        "none",
+        "session-2 should be backgrounded"
+      );
+
+      controller.handleMessage(
+        notice({ sessionId: "session-2", title: "background only" })
+      );
+
+      assert.ok(
+        backgroundContainer?.querySelector(".block-notice"),
+        "the owning session should receive the notice"
+      );
+      assert.strictEqual(
+        activeContainer?.querySelector(".block-notice"),
+        null,
+        "the active tab must not receive another session's notice"
+      );
+    });
+
+    test("sessionClear removes notices", () => {
+      establishSession();
+      controller.handleMessage(notice({}));
+      assert.strictEqual(noticeBlocks().length, 1);
+
+      controller.handleMessage({
+        type: "sessionClear",
+        sessionId: "session-1",
+      });
+
+      assert.strictEqual(noticeBlocks().length, 0);
+    });
+
+    test("a first notice reveals the transcript; dismissing it restores welcome", () => {
+      establishSession();
+      const messagesContainer = document.getElementById("messages-container")!;
+      assert.strictEqual(
+        messagesContainer.style.display,
+        "none",
+        "an empty session starts on the welcome view"
+      );
+
+      controller.handleMessage(notice({}));
+      assert.strictEqual(
+        messagesContainer.style.display,
+        "flex",
+        "the first notice must be visible"
+      );
+
+      (
+        noticeBlocks()[0].querySelector(".notice-dismiss") as HTMLElement
+      ).click();
+      assert.strictEqual(
+        messagesContainer.style.display,
+        "none",
+        "dismissing the last content returns to the welcome view"
+      );
+    });
+
+    test("keeps the live region off the dismiss button", () => {
+      establishSession();
+      controller.handleMessage(notice({}));
+
+      const el = noticeBlocks()[0];
+      const body = el.querySelector(".notice-body");
+      assert.strictEqual(body?.getAttribute("role"), "status");
+      assert.strictEqual(el.getAttribute("role"), null);
+      assert.strictEqual(
+        body?.querySelector(".notice-dismiss"),
+        null,
+        "interactive controls must stay outside the live region"
       );
     });
   });

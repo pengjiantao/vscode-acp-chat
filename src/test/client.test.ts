@@ -200,6 +200,38 @@ suite("ACPClient with Mock Server", () => {
       }
     });
 
+    test("should advertise session notices client capability on initialize", async () => {
+      const mockProcess = createMockProcess({});
+      const localSpawn: SpawnFunction = () =>
+        mockProcess as unknown as ChildProcess;
+
+      const localClient = new ACPClient({
+        agentConfig: {
+          id: "mock-agent",
+          name: "Mock Agent",
+          command: "mock",
+          args: [],
+        },
+        spawn: localSpawn,
+        skipAvailabilityCheck: true,
+      });
+
+      try {
+        await localClient.connect();
+        const init = (mockProcess as any).mockServer.receivedRequests.find(
+          (r: { method: string }) => r.method === "initialize"
+        );
+        assert.ok(init, "initialize request should have been received");
+        assert.deepStrictEqual(
+          (init.params as any).clientCapabilities.session.notices,
+          {},
+          "clients must opt in to notice session updates"
+        );
+      } finally {
+        localClient.dispose();
+      }
+    });
+
     test("should notify multiple state change listeners", async () => {
       const states1: string[] = [];
       const states2: string[] = [];

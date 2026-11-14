@@ -2246,6 +2246,91 @@ suite("ChatViewProvider", () => {
     });
   });
 
+  suite("Notice Session Updates", () => {
+    function createProviderWithCapture() {
+      const provider = ChatViewProvider.createForTest(
+        mockExtensionUri,
+        acpClient as any,
+        memento as any
+      );
+      const messages: any[] = [];
+      (provider as any).postMessage = (msg: any) => messages.push(msg);
+      return { provider, messages };
+    }
+
+    test("forwards notice updates to the webview", async () => {
+      const { provider, messages } = createProviderWithCapture();
+
+      await (provider as any).handleSessionUpdate(
+        "test-agent",
+        acpClient as any,
+        {
+          sessionId: "test",
+          update: {
+            sessionUpdate: "notice",
+            severity: "warning",
+            title: "Rate limit approaching",
+            description: "You have used 90% of the current quota.",
+          },
+        }
+      );
+
+      const msg = messages.find((m) => m.type === "notice");
+      assert.ok(msg, "notice message should be posted");
+      assert.strictEqual(msg.agentId, "test-agent");
+      assert.strictEqual(msg.sessionId, "test");
+      assert.strictEqual(msg.severity, "warning");
+      assert.strictEqual(msg.title, "Rate limit approaching");
+      assert.strictEqual(
+        msg.description,
+        "You have used 90% of the current quota."
+      );
+    });
+
+    test("normalizes a null description to undefined", async () => {
+      const { provider, messages } = createProviderWithCapture();
+
+      await (provider as any).handleSessionUpdate(
+        "test-agent",
+        acpClient as any,
+        {
+          sessionId: "test",
+          update: {
+            sessionUpdate: "notice",
+            severity: "info",
+            title: "Heads up",
+            description: null,
+          },
+        }
+      );
+
+      const msg = messages.find((m) => m.type === "notice");
+      assert.ok(msg);
+      assert.strictEqual(msg.description, undefined);
+    });
+
+    test("passes custom severities through unchanged", async () => {
+      const { provider, messages } = createProviderWithCapture();
+
+      await (provider as any).handleSessionUpdate(
+        "test-agent",
+        acpClient as any,
+        {
+          sessionId: "test",
+          update: {
+            sessionUpdate: "notice",
+            severity: "_custom",
+            title: "Extension notice",
+          },
+        }
+      );
+
+      const msg = messages.find((m) => m.type === "notice");
+      assert.ok(msg);
+      assert.strictEqual(msg.severity, "_custom");
+    });
+  });
+
   suite("Per-Model thought_level Preferences", () => {
     const defaultGenericConfigOptions = [
       {

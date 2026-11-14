@@ -1013,6 +1013,9 @@ export class ACPClient {
               configOptions: {
                 boolean: {},
               },
+              // Spec-compliant agents only send `notice` session updates
+              // when this is set. Notices are live, non-history hints.
+              notices: {},
             },
             // Spec-compliant agents only advertise terminal-type auth
             // methods when this is set; AuthManager runs the agent's own
