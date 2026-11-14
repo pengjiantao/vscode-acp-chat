@@ -35,6 +35,16 @@ export function killProcessTree(
         stdio: "ignore",
         windowsHide: true,
       });
+      // taskkill can fail (denied, missing, already gone). Without a fallback
+      // the direct child survives, its stdio never closes, and callers waiting
+      // on the terminal hang until the command finishes on its own.
+      killer.on("exit", (code) => {
+        if (code !== 0) {
+          try {
+            proc.kill(signal);
+          } catch {}
+        }
+      });
       killer.on("error", () => {
         try {
           proc.kill(signal);

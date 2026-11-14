@@ -315,10 +315,16 @@ suite("TerminalHandler", () => {
       });
       await delay(50);
       await handler.handleKillTerminalCommand({ sessionId: SID, terminalId });
-      const result = await handler.handleWaitForTerminalExit({
-        sessionId: SID,
-        terminalId,
-      });
+      // Fail with a readable message instead of the 20s suite timeout when the
+      // kill did not take effect.
+      const result = await Promise.race([
+        handler.handleWaitForTerminalExit({ sessionId: SID, terminalId }),
+        delay(5000).then(() => {
+          throw new Error(
+            "terminal did not exit within 5s of the kill request"
+          );
+        }),
+      ]);
       assert.notStrictEqual(result.exitCode, 0);
     });
 
