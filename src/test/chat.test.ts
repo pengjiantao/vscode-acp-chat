@@ -3837,6 +3837,7 @@ suite("ChatViewProvider", () => {
         },
         hide: () => {},
         dispose: () => {},
+        __listeners: listeners,
       };
       return qp;
     }
@@ -3986,13 +3987,14 @@ suite("ChatViewProvider", () => {
         (i: any) => i.id === "beta-installed"
       );
       assert.ok(betaItem);
-      assert.strictEqual(betaItem.detail, undefined);
+      assert.strictEqual(betaItem.description, "v1.0.0");
+      assert.strictEqual(betaItem.detail, "Beta Installed desc");
       assert.ok(betaItem.iconPath);
       assert.strictEqual(betaItem.iconPath.light.scheme, "data");
       assert.strictEqual(betaItem.iconPath.dark.scheme, "data");
     });
 
-    test("showInstallableAgentsQuickPick places installed agents before available-to-install agents", async () => {
+    test("showInstallableAgentsQuickPick pins a back item only when opened from the new-session picker", async () => {
       await setupRegistryAgents();
 
       const client = new TestACPClient();
@@ -4010,12 +4012,31 @@ suite("ChatViewProvider", () => {
       };
 
       try {
-        await (provider as any).showInstallableAgentsQuickPick();
+        await (provider as any).showInstallableAgentsQuickPick({
+          showBack: true,
+        });
       } finally {
         (vscode.window as any).createQuickPick = origCreateQuickPick;
       }
 
       assert.ok(capturedQp);
+      assert.strictEqual(capturedQp.items[0].action, "back");
+
+      const agentItems = capturedQp.items.filter((i: any) => i.agentId);
+      assert.ok(agentItems.length > 0);
+      for (const item of agentItems) {
+        assert.strictEqual(item.detail, `${item.label} desc`);
+        assert.ok(
+          !/Not installed|Installed|Distribution:/.test(item.description),
+          `unexpected status text in subtitle: ${item.description}`
+        );
+      }
+
+      const gamma = capturedQp.items.find(
+        (i: any) => i.agentId === "gamma-updatable"
+      );
+      assert.strictEqual(gamma.description, "v1.0.0 → v2.0.0");
+
       const separatorLabels = capturedQp.items
         .filter((i: any) => i.kind === vscode.QuickPickItemKind.Separator)
         .map((i: any) => i.label);
@@ -4038,6 +4059,172 @@ suite("ChatViewProvider", () => {
       assert.ok(idxUpdatable >= 0 && idxInstalled >= 0 && idxUninstalled >= 0);
       assert.ok(idxUpdatable < idxUninstalled);
       assert.ok(idxInstalled < idxUninstalled);
+    });
+
+    test("showInstallableAgentsQuickPick omits the back item for command-palette entry", async () => {
+      await setupRegistryAgents();
+
+      const provider = ChatViewProvider.createForTest(
+        mockExtensionUri,
+        new TestACPClient() as any,
+        memento as any
+      );
+
+      let capturedQp: any;
+      const origCreateQuickPick = vscode.window.createQuickPick;
+      (vscode.window as any).createQuickPick = () => {
+        capturedQp = createFakeQuickPick();
+        return capturedQp;
+      };
+
+      try {
+        await (provider as any).showInstallableAgentsQuickPick();
+      } finally {
+        (vscode.window as any).createQuickPick = origCreateQuickPick;
+      }
+
+      assert.ok(capturedQp);
+      assert.ok(!capturedQp.items.some((i: any) => i.action === "back"));
+    });
+
+    test("selecting the back item reopens the new-session picker", async () => {
+      await setupRegistryAgents();
+
+      const provider = ChatViewProvider.createForTest(
+        mockExtensionUri,
+        new TestACPClient() as any,
+        memento as any
+      );
+      let newChatCalls = 0;
+      (provider as any).showNewChatQuickPick = async () => {
+        newChatCalls += 1;
+      };
+
+      let capturedQp: any;
+      const origCreateQuickPick = vscode.window.createQuickPick;
+      (vscode.window as any).createQuickPick = () => {
+        capturedQp = createFakeQuickPick();
+        return capturedQp;
+      };
+
+      try {
+        (provider as any).showInstallableAgentsQuickPick({ showBack: true });
+      } finally {
+        (vscode.window as any).createQuickPick = origCreateQuickPick;
+      }
+
+      const backItem = capturedQp.items.find((i: any) => i.action === "back");
+      assert.ok(backItem);
+
+      capturedQp.selectedItems = [backItem];
+      await capturedQp.__listeners.accept[0]();
+
+      assert.strictEqual(newChatCalls, 1);
+    });
+
+    test("showInstallableAgentsQuickPick lists a broken updatable agent only under Missing Binary", async () => {
+      await setupRegistryAgents();
+
+      // gamma-updatable is installed at 1.0.0 with 2.0.0 in the registry and
+      // has lost its binary: repair wins, so it must not also appear as an update.
+      const binPath = path.join(
+        tmpRoot,
+        "agents",
+        "gamma-updatable",
+        "versions",
+        "1.0.0",
+        "gamma-updatable"
+      );
+      fs.rmSync(binPath, { force: true });
+      invalidateAgentCache();
+
+      const provider = ChatViewProvider.createForTest(
+        mockExtensionUri,
+        new TestACPClient() as any,
+        memento as any
+      );
+
+      let capturedQp: any;
+      const origCreateQuickPick = vscode.window.createQuickPick;
+      (vscode.window as any).createQuickPick = () => {
+        capturedQp = createFakeQuickPick();
+        return capturedQp;
+      };
+
+      try {
+        (provider as any).showInstallableAgentsQuickPick();
+      } finally {
+        (vscode.window as any).createQuickPick = origCreateQuickPick;
+        fs.writeFileSync(binPath, "bin", "utf8");
+        invalidateAgentCache();
+      }
+
+      const separatorLabels = capturedQp.items
+        .filter((i: any) => i.kind === vscode.QuickPickItemKind.Separator)
+        .map((i: any) => i.label);
+      assert.deepStrictEqual(separatorLabels, [
+        "Installed (Up to Date)",
+        "Missing Binary (Reinstall to Repair)",
+        "Available to Install",
+      ]);
+
+      const agentItems = capturedQp.items.filter((i: any) => i.agentId);
+      assert.strictEqual(
+        new Set(agentItems.map((i: any) => i.agentId)).size,
+        agentItems.length,
+        "each agent appears exactly once"
+      );
+
+      const gamma = agentItems.filter(
+        (i: any) => i.agentId === "gamma-updatable"
+      );
+      assert.strictEqual(gamma.length, 1);
+      assert.strictEqual(gamma[0].action, "install");
+      assert.ok(
+        gamma[0].buttons.some((b: any) => b.tooltip === "Install agent"),
+        "repair entry offers reinstall"
+      );
+    });
+
+    test("showNewChatQuickPick generates a description for custom agents without one", async () => {
+      configureAgentServices(null, null);
+      invalidateAgentCache();
+
+      const origGetConfig = vscode.workspace.getConfiguration;
+      (vscode.workspace as any).getConfiguration = (section?: string) =>
+        section === "vscode-acp-chat"
+          ? {
+              get: (key: string, fallback?: unknown) =>
+                key === "customAgents"
+                  ? [{ id: "mimo", name: "Mimo", command: process.execPath }]
+                  : fallback,
+            }
+          : origGetConfig.call(vscode.workspace, section as any);
+
+      let capturedQp: any;
+      const origCreateQuickPick = vscode.window.createQuickPick;
+      (vscode.window as any).createQuickPick = () => {
+        capturedQp = createFakeQuickPick();
+        return capturedQp;
+      };
+
+      try {
+        const provider = ChatViewProvider.createForTest(
+          mockExtensionUri,
+          new TestACPClient() as any,
+          memento as any
+        );
+        await provider.showNewChatQuickPick();
+      } finally {
+        (vscode.window as any).createQuickPick = origCreateQuickPick;
+        (vscode.workspace as any).getConfiguration = origGetConfig;
+        invalidateAgentCache();
+      }
+
+      const item = capturedQp?.items.find((i: any) => i.id === "mimo");
+      assert.ok(item);
+      assert.strictEqual(item.description, "(Custom Agent)");
+      assert.strictEqual(item.detail, 'Custom ACP agent "Mimo"');
     });
   });
 });

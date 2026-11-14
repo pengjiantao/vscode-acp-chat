@@ -120,6 +120,33 @@ const REFRESH_REGISTRY_PICK_BUTTON: vscode.QuickInputButton = {
   tooltip: "Refresh ACP Registry",
 };
 
+/**
+ * QuickPick subtitle shared by the installed-agents picker and the registry
+ * management picker: version numbers only, so both lists read the same way.
+ */
+function formatAgentVersionLine(agent: AgentWithStatus): string {
+  const installed = agent.version ? `v${agent.version}` : "";
+  const latest = agent.latestVersion ? `v${agent.latestVersion}` : "";
+  if (agent.updateAvailable && installed && latest) {
+    return `${installed} → ${latest}`;
+  }
+  return installed || latest;
+}
+
+/**
+ * Registry agents ship a description, custom agents may not. Generate one from
+ * the agent name so every QuickPick row keeps the same two-line height.
+ */
+function describeAgent(agent: AgentWithStatus): string {
+  const configured = agent.description?.trim();
+  if (configured) {
+    return configured;
+  }
+  return agent.custom
+    ? `Custom ACP agent "${agent.name}"`
+    : `ACP agent "${agent.name}"`;
+}
+
 /** Opens the Settings UI focused on the custom agents configuration. */
 function openCustomAgentsSettings(): Thenable<unknown> {
   return vscode.commands.executeCommand(
@@ -3047,12 +3074,7 @@ export class ChatViewProvider
       getAgentsWithStatus(true)
         .filter((a) => a.available)
         .map((a) => {
-          const versionTag = a.version ? `v${a.version}` : "";
-          const updateTag =
-            a.updateAvailable && a.latestVersion
-              ? `${versionTag} → v${a.latestVersion} available`
-              : versionTag;
-          const descParts = [updateTag, a.description].filter(Boolean);
+          const versionLine = formatAgentVersionLine(a);
           const buttons: vscode.QuickInputButton[] = [];
           if (a.custom) {
             buttons.push(EDIT_CUSTOM_AGENT_ITEM_BUTTON);
@@ -3062,12 +3084,8 @@ export class ChatViewProvider
 
           return {
             label: a.name,
-            description:
-              descParts.length > 0
-                ? descParts.join(" · ")
-                : a.custom
-                  ? "(Custom Agent)"
-                  : a.id,
+            description: versionLine || (a.custom ? "(Custom Agent)" : a.id),
+            detail: describeAgent(a),
             id: a.id,
             iconPath: this.getAgentIconPath(a),
             buttons: buttons.length > 0 ? buttons : undefined,
@@ -3136,7 +3154,7 @@ export class ChatViewProvider
     quickPick.onDidTriggerButton((button) => {
       if (button === BROWSE_INSTALLABLE_AGENTS_BUTTON) {
         quickPick.hide();
-        this.showInstallableAgentsQuickPick();
+        this.showInstallableAgentsQuickPick({ showBack: true });
       }
     });
 
@@ -3151,18 +3169,34 @@ export class ChatViewProvider
    * Shows registry-managed agents organized by update availability,
    * installability, and installed status, with icons, one-click install/update,
    * uninstall, and manual registry refresh.
+   *
+   * `showBack` is only set when the picker was opened from the new-session
+   * picker, where returning to the installed-agents list makes sense.
    */
-  public showInstallableAgentsQuickPick(): void {
+  public showInstallableAgentsQuickPick(options?: {
+    showBack?: boolean;
+  }): void {
     type InstallableAgentItem = vscode.QuickPickItem & {
       agentId?: string;
       homepage?: string;
-      action?: "install" | "update" | "none";
+      action?: "install" | "update" | "none" | "back";
     };
+
+    const backItems: InstallableAgentItem[] = options?.showBack
+      ? [
+          {
+            label: "$(arrow-left) Back to Installed Agents",
+            alwaysShow: true,
+            action: "back",
+          },
+        ]
+      : [];
 
     const buildItems = (): InstallableAgentItem[] => {
       const allRegistry = getRegistryAgentsWithStatus(true);
       if (allRegistry.length === 0) {
         return [
+          ...backItems,
           {
             label: "$(cloud-download) No registry agents cached yet",
             description:
@@ -3174,8 +3208,7 @@ export class ChatViewProvider
 
       const toItem = (
         a: AgentWithStatus,
-        action: "install" | "update" | "none",
-        statusTag: string
+        action: "install" | "update" | "none"
       ): InstallableAgentItem => {
         const buttons: vscode.QuickInputButton[] = [];
         if (action === "update") {
@@ -3190,26 +3223,12 @@ export class ChatViewProvider
           buttons.push(UNINSTALL_AGENT_ITEM_BUTTON);
         }
 
-        const versionDesc =
-          action === "update" && a.version && a.latestVersion
-            ? `v${a.version} → v${a.latestVersion}`
-            : a.latestVersion
-              ? `v${a.latestVersion}`
-              : a.version
-                ? `v${a.version}`
-                : "";
+        const versionLine = formatAgentVersionLine(a);
 
         return {
           label: a.name,
-          description: [statusTag, versionDesc, a.description]
-            .filter(Boolean)
-            .join(" · "),
-          detail:
-            action === "none" && !a.supportedOnPlatform
-              ? "Not available for this OS/architecture"
-              : a.distributionType
-                ? `Distribution: ${a.distributionType}`
-                : a.homepage,
+          description: versionLine,
+          detail: describeAgent(a),
           agentId: a.id,
           homepage: a.homepage,
           action,
@@ -3218,27 +3237,31 @@ export class ChatViewProvider
         };
       };
 
+      // Only agents that can actually launch get an update entry; a broken
+      // install lands in "Missing Binary" instead, where install fetches the
+      // latest version anyway.
       const updates = allRegistry.filter(
-        (a) => a.updateAvailable && a.supportedOnPlatform
+        (a) => a.available && a.updateAvailable && a.supportedOnPlatform
+      );
+      const needsRepair = allRegistry.filter(
+        (a) => !a.available && a.version && a.supportedOnPlatform
       );
       const availableToInstall = allRegistry.filter(
-        (a) => !a.available && a.supportedOnPlatform
+        (a) => !a.available && !a.version && a.supportedOnPlatform
       );
       const upToDate = allRegistry.filter(
         (a) => a.available && !a.updateAvailable && a.supportedOnPlatform
       );
       const unsupported = allRegistry.filter((a) => !a.supportedOnPlatform);
 
-      const result: InstallableAgentItem[] = [];
+      const result: InstallableAgentItem[] = [...backItems];
 
       if (updates.length > 0) {
         result.push({
           label: "Updates Available",
           kind: vscode.QuickPickItemKind.Separator,
         });
-        result.push(
-          ...updates.map((a) => toItem(a, "update", "Update available"))
-        );
+        result.push(...updates.map((a) => toItem(a, "update")));
       }
 
       if (upToDate.length > 0) {
@@ -3246,7 +3269,15 @@ export class ChatViewProvider
           label: "Installed (Up to Date)",
           kind: vscode.QuickPickItemKind.Separator,
         });
-        result.push(...upToDate.map((a) => toItem(a, "none", "Installed")));
+        result.push(...upToDate.map((a) => toItem(a, "none")));
+      }
+
+      if (needsRepair.length > 0) {
+        result.push({
+          label: "Missing Binary (Reinstall to Repair)",
+          kind: vscode.QuickPickItemKind.Separator,
+        });
+        result.push(...needsRepair.map((a) => toItem(a, "install")));
       }
 
       if (availableToInstall.length > 0) {
@@ -3254,15 +3285,7 @@ export class ChatViewProvider
           label: "Available to Install",
           kind: vscode.QuickPickItemKind.Separator,
         });
-        result.push(
-          ...availableToInstall.map((a) =>
-            toItem(
-              a,
-              "install",
-              a.version ? "Repair (missing binary)" : "Not installed"
-            )
-          )
-        );
+        result.push(...availableToInstall.map((a) => toItem(a, "install")));
       }
 
       if (unsupported.length > 0) {
@@ -3270,9 +3293,7 @@ export class ChatViewProvider
           label: "Unsupported on This Platform",
           kind: vscode.QuickPickItemKind.Separator,
         });
-        result.push(
-          ...unsupported.map((a) => toItem(a, "none", "Unsupported"))
-        );
+        result.push(...unsupported.map((a) => toItem(a, "none")));
       }
 
       return result;
@@ -3289,6 +3310,7 @@ export class ChatViewProvider
       EDIT_CUSTOM_AGENTS_PICK_BUTTON,
     ];
     quickPick.matchOnDescription = true;
+    quickPick.matchOnDetail = true;
 
     const refreshItemsIfOpen = (): void => {
       if (!disposed) {
@@ -3348,6 +3370,17 @@ export class ChatViewProvider
 
     quickPick.onDidAccept(async () => {
       const selected = quickPick.selectedItems[0];
+      if (selected?.action === "back") {
+        quickPick.hide();
+        void this.showNewChatQuickPick().catch((error) => {
+          const message =
+            error instanceof Error ? error.message : String(error);
+          vscode.window.showErrorMessage(
+            `Failed to open the agent picker: ${message}`
+          );
+        });
+        return;
+      }
       if (!selected || !selected.agentId) {
         if (selected?.label.includes("No registry agents cached yet")) {
           const registry = getRegistryService();
