@@ -3185,10 +3185,18 @@ suite("Webview", () => {
 
         const buttons = actions.querySelectorAll(".action-btn");
         assert.strictEqual(buttons.length, 4, "Should have 4 action buttons");
+        assert.ok(
+          actions.querySelector(".block-actions-divider"),
+          "Should group content and scroll actions with a divider"
+        );
 
-        // Check acp-title for tooltips
+        // Check acp-title for tooltips and aria-label for accessibility
         assert.strictEqual(
           buttons[0].getAttribute("acp-title"),
+          "Copy response"
+        );
+        assert.strictEqual(
+          buttons[0].getAttribute("aria-label"),
           "Copy response"
         );
         assert.strictEqual(
@@ -6491,6 +6499,87 @@ suite("Webview", () => {
       assert.ok(
         hcMatch[1].includes("--vscode-contrastBorder"),
         "high-contrast rule must restore --vscode-contrastBorder"
+      );
+    });
+  });
+
+  suite("block actions toolbar CSS", () => {
+    test("styles .block-actions with elevated surface, focusBorder frame, high-contrast buttons, and high-contrast theme fallback", () => {
+      const mainCss = fs.readFileSync(
+        path.resolve(__dirname, "..", "..", "media", "main.css"),
+        "utf8"
+      );
+
+      const containerMatch = mainCss.match(/\.block-actions\s*\{([^}]+)\}/);
+      assert.ok(containerMatch, ".block-actions rule must exist");
+      const containerBody = containerMatch[1];
+
+      assert.ok(
+        containerBody.includes("--vscode-editorWidget-background") &&
+          containerBody.includes("--vscode-focusBorder"),
+        ".block-actions should use an elevated widget surface tinted with --vscode-focusBorder"
+      );
+      assert.ok(
+        containerBody.includes("border:") &&
+          containerBody.includes("--vscode-focusBorder"),
+        ".block-actions must have a crisp border tied to --vscode-focusBorder"
+      );
+      assert.ok(
+        containerBody.includes("box-shadow:") &&
+          !containerBody.includes("filter: drop-shadow"),
+        ".block-actions should use layered box-shadow instead of blurry drop-shadow"
+      );
+      assert.ok(
+        containerBody.includes("z-index: 20"),
+        ".block-actions should stack above code-copy-btn and sticky plan headers"
+      );
+
+      const btnMatch = mainCss.match(
+        /\.block-actions\s+\.action-btn\s*\{([^}]+)\}/
+      );
+      assert.ok(btnMatch, ".block-actions .action-btn rule must exist");
+      const btnBody = btnMatch[1];
+
+      assert.ok(
+        btnBody.includes("color: var(--vscode-foreground)"),
+        "action buttons should use full --vscode-foreground instead of dim descriptionForeground"
+      );
+      assert.ok(
+        btnBody.includes("width: 28px") && btnBody.includes("height: 28px"),
+        "action buttons should provide a comfortable 28x28 hit target"
+      );
+
+      const hoverMatch = mainCss.match(
+        /\.block-actions\s+\.action-btn:hover:not\(:disabled\)\s*\{([^}]+)\}/
+      );
+      assert.ok(
+        hoverMatch,
+        ".block-actions .action-btn:hover:not(:disabled) rule must exist"
+      );
+      assert.ok(
+        !hoverMatch[1].includes("!important"),
+        "hover rule should override vscode.css via specificity without !important"
+      );
+
+      const copiedMatch = mainCss.match(
+        /\.block-actions\s+\.action-btn\.copied\s*\{([^}]+)\}/
+      );
+      assert.ok(
+        copiedMatch,
+        ".block-actions .action-btn.copied rule must exist"
+      );
+      assert.ok(
+        copiedMatch[1].includes("--vscode-testing-iconPassed"),
+        "copied state should highlight with --vscode-testing-iconPassed"
+      );
+
+      const hcMatch = mainCss.match(
+        /body\.vscode-high-contrast\s+\.block-actions,\s*body\.vscode-high-contrast-light\s+\.block-actions\s*\{([^}]+)\}/
+      );
+      assert.ok(hcMatch, "high-contrast .block-actions rule must exist");
+      assert.ok(
+        hcMatch[1].includes("--vscode-contrastBorder"),
+        "high-contrast rule must use --vscode-contrastBorder"
       );
     });
   });

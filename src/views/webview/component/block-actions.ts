@@ -73,8 +73,13 @@ export class BlockActionsComponent {
       }
     );
 
+    const divider = doc.createElement("span");
+    divider.className = "block-actions-divider";
+    divider.setAttribute("aria-hidden", "true");
+
     actionsContainer.appendChild(copyBtn);
     actionsContainer.appendChild(pasteBtn);
+    actionsContainer.appendChild(divider);
     actionsContainer.appendChild(topBtn);
     actionsContainer.appendChild(userBtn);
 
@@ -89,8 +94,10 @@ export class BlockActionsComponent {
   ): HTMLButtonElement {
     const { doc } = this.ctx;
     const btn = doc.createElement("button");
+    btn.type = "button";
     btn.className = "action-btn";
     btn.setAttribute("acp-title", title);
+    btn.setAttribute("aria-label", title);
     const iconEl = doc.createElement("span");
     iconEl.className = `codicon codicon-${icon}`;
     btn.appendChild(iconEl);
@@ -107,8 +114,10 @@ export class BlockActionsComponent {
     if (!iconEl) return;
     const originalClass = iconEl.className;
     iconEl.className = "codicon codicon-check";
+    btn.classList.add("copied");
     setTimeout(() => {
       iconEl.className = originalClass;
+      btn.classList.remove("copied");
     }, 1500);
   }
 }
