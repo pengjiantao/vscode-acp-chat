@@ -933,7 +933,7 @@ body.vscode-high-contrast-light .message.user {
 #chat-input-area {
   margin: 0 12px 12px 12px;
   border: 1px solid var(--vscode-input-border);
-  border-radius: 6px;
+  border-radius: 12px;
   background: var(--vscode-input-background);
   display: flex;
   flex-direction: column;
