@@ -182,14 +182,30 @@ body {
 }
 
 .message.user {
-  background: transparent;
-  border: 1px solid var(--vscode-panel-border);
+  background: color-mix(
+    in srgb,
+    var(--vscode-button-background, var(--vscode-focusBorder, #007acc)) 15%,
+    var(--vscode-sideBar-background, transparent)
+  );
+  border: 1px solid
+    color-mix(
+      in srgb,
+      var(--vscode-button-background, var(--vscode-focusBorder, #007acc)) 25%,
+      transparent
+    );
   color: var(--vscode-foreground);
   align-self: flex-end;
+  border-radius: 12px;
   border-bottom-right-radius: 4px;
   max-width: 90%;
   /* Allow the bubble to shrink so long code blocks scroll inside it. */
   min-width: 0;
+}
+
+body.vscode-high-contrast .message.user,
+body.vscode-high-contrast-light .message.user {
+  background: var(--vscode-sideBar-background);
+  border-color: var(--vscode-contrastBorder, var(--vscode-focusBorder));
 }
 
 .message.assistant {
@@ -446,6 +462,11 @@ body {
   background: transparent;
   padding: 0;
   border-radius: 0;
+}
+
+.message.user .markdown-body pre {
+  border: 1px solid
+    color-mix(in srgb, var(--vscode-foreground) 10%, transparent);
 }
 
 .message.user .markdown-body table {

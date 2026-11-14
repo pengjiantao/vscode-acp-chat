@@ -6449,6 +6449,52 @@ suite("Webview", () => {
     });
   });
 
+  suite("user message bubble CSS", () => {
+    test("styles user messages with soft theme accent tint, softened border, and high-contrast fallback", () => {
+      const mainCss = fs.readFileSync(
+        path.resolve(__dirname, "..", "..", "media", "main.css"),
+        "utf8"
+      );
+
+      const userRuleMatch = mainCss.match(/\.message\.user\s*\{([^}]+)\}/);
+      assert.ok(userRuleMatch, ".message.user rule must exist");
+      const userBody = userRuleMatch[1];
+
+      assert.ok(
+        userBody.includes("color-mix(") &&
+          userBody.includes("--vscode-button-background") &&
+          userBody.includes("--vscode-sideBar-background"),
+        "user message background should softly mix --vscode-button-background with --vscode-sideBar-background"
+      );
+      assert.ok(
+        !userBody.includes("background: transparent"),
+        "user message background must not remain transparent"
+      );
+      assert.ok(
+        userBody.includes("color: var(--vscode-foreground)"),
+        "user message foreground must stay --vscode-foreground for markdown readability"
+      );
+      assert.ok(
+        !userBody.includes("--vscode-panel-border"),
+        "user message should replace harsh --vscode-panel-border with a softer tinted border"
+      );
+      assert.ok(
+        userBody.includes("border-radius: 12px") &&
+          userBody.includes("border-bottom-right-radius: 4px"),
+        "user message should refine bubble corner radii"
+      );
+
+      const hcMatch = mainCss.match(
+        /body\.vscode-high-contrast\s+\.message\.user,\s*body\.vscode-high-contrast-light\s+\.message\.user\s*\{([^}]+)\}/
+      );
+      assert.ok(hcMatch, "high-contrast .message.user rule must exist");
+      assert.ok(
+        hcMatch[1].includes("--vscode-contrastBorder"),
+        "high-contrast rule must restore --vscode-contrastBorder"
+      );
+    });
+  });
+
   suite("StatePersistenceService", () => {
     test("update() before restore() preserves existing state", () => {
       const mockVsCode = createMockVsCodeApi();
