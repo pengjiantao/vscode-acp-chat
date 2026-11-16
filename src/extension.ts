@@ -1,5 +1,8 @@
 import * as vscode from "vscode";
-import { AgentInstaller } from "./acp/agent-installer";
+import {
+  AgentInstaller,
+  readInstallExtractLimits,
+} from "./acp/agent-installer";
 import { AgentPool } from "./acp/agent-pool";
 import {
   configureAgentServices,
@@ -75,6 +78,7 @@ export function activate(context: vscode.ExtensionContext) {
     onAfterCleanupAgent: () => {
       invalidateAgentCache();
     },
+    getInstallExtractLimits: readInstallExtractLimits,
   });
   configureAgentServices(registryService, agentInstaller);
 

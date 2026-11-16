@@ -463,17 +463,17 @@ export async function extractZip(
           return;
         }
 
+        filesSeen++;
+        if (filesSeen > maxFiles) {
+          abort(new Error(`Archive exceeds maximum file count (${maxFiles})`));
+          return;
+        }
+
         if (entry.fileName.endsWith("/")) {
           fs.promises.mkdir(targetPath, { recursive: true }).then(
             () => zipfile.readEntry(),
             (err) => abort(err)
           );
-          return;
-        }
-
-        filesSeen++;
-        if (filesSeen > maxFiles) {
-          abort(new Error(`Archive exceeds maximum file count (${maxFiles})`));
           return;
         }
 
@@ -631,19 +631,19 @@ export async function extractTarFromStream(
         return;
       }
 
+      filesSeen++;
+      if (filesSeen > maxFiles) {
+        stream.resume();
+        fail(new Error(`Archive exceeds maximum file count (${maxFiles})`));
+        return;
+      }
+
       if (header.type === "directory") {
         stream.resume();
         fs.promises.mkdir(targetPath, { recursive: true }).then(
           () => next(),
           (err) => fail(err)
         );
-        return;
-      }
-
-      filesSeen++;
-      if (filesSeen > maxFiles) {
-        stream.resume();
-        fail(new Error(`Archive exceeds maximum file count (${maxFiles})`));
         return;
       }
 

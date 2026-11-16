@@ -10,6 +10,7 @@ import {
   readMagicBytes,
   safeResolveWithin,
 } from "./archive-utils.js";
+import type { ExtractLimits } from "./archive-utils.js";
 import type {
   AgentDistribution,
   BinaryTarget,
@@ -76,6 +77,11 @@ export interface InstallProgressCallbacks {
   token?: vscode.CancellationToken;
 }
 
+export interface InstallExtractLimits {
+  maxTotalBytes: number;
+  maxFiles: number;
+}
+
 export interface AgentInstallerOptions {
   storagePath: string;
   platformInfo?: HostPlatformInfo;
@@ -87,6 +93,8 @@ export interface AgentInstallerOptions {
   onAfterCleanupAgent?: (agentId: string) => void;
   /** Return version names currently used by live sessions/processes so they are deferred rather than deleted */
   getActiveVersions?: (agentId: string) => ReadonlySet<string> | string[];
+  /** Resolve extraction caps for checksum-verified binary archives */
+  getInstallExtractLimits?: () => InstallExtractLimits;
   lockTimeoutMs?: number;
   lockHeartbeatMs?: number;
   lockStaleMs?: number;
@@ -96,6 +104,53 @@ const LOCK_STALE_MS = 10 * 60 * 1000;
 const LOCK_HEARTBEAT_MS = 10_000;
 const LOCK_DEAD_PID_GRACE_MS = 2_000;
 const LOCK_TIMEOUT_MS = 15_000;
+
+/**
+ * Raised extraction caps for SHA-256 verified registry binary archives. Agents
+ * that bundle a full runtime easily exceed the generic 512 MB / 10k-file
+ * defaults, but a checksum-verified archive is still capped as a
+ * decompression-bomb guard. Unverified archives keep the generic defaults.
+ */
+export const DEFAULT_MAX_EXTRACT_BYTES = 2 * 1024 * 1024 * 1024; // 2 GiB
+export const DEFAULT_MAX_EXTRACT_FILES = 100_000;
+
+/** Clamp a configured limit to a positive integer, falling back on bad input. */
+export function resolvePositiveLimit(value: number, fallback: number): number {
+  return Number.isFinite(value) && value >= 1 ? Math.floor(value) : fallback;
+}
+
+/** Read managed-agent extraction caps from VS Code configuration. */
+export function readInstallExtractLimits(): InstallExtractLimits {
+  const config = vscode.workspace.getConfiguration("vscode-acp-chat");
+  return {
+    maxTotalBytes: config.get<number>(
+      "maxExtractBytes",
+      DEFAULT_MAX_EXTRACT_BYTES
+    ),
+    maxFiles: config.get<number>("maxExtractFiles", DEFAULT_MAX_EXTRACT_FILES),
+  };
+}
+
+/**
+ * Only checksum-verified archives get the raised, user-configurable caps. An
+ * archive without sha256 is indistinguishable from an untrusted source, so it
+ * falls back to the conservative generic extractArchive defaults.
+ */
+export function resolveInstallLimits(
+  sha256: string | undefined,
+  raw: InstallExtractLimits
+): ExtractLimits | undefined {
+  if (!sha256) {
+    return undefined;
+  }
+  return {
+    maxTotalBytes: resolvePositiveLimit(
+      raw.maxTotalBytes,
+      DEFAULT_MAX_EXTRACT_BYTES
+    ),
+    maxFiles: resolvePositiveLimit(raw.maxFiles, DEFAULT_MAX_EXTRACT_FILES),
+  };
+}
 
 interface LockOwnerInfo {
   pid?: number;
@@ -480,6 +535,7 @@ export class AgentInstaller {
   private readonly getActiveVersions?: (
     agentId: string
   ) => ReadonlySet<string> | string[];
+  private readonly getInstallExtractLimits: () => InstallExtractLimits;
   private readonly lockTimeoutMs: number;
   private readonly lockHeartbeatMs: number;
   private readonly lockStaleMs: number;
@@ -501,6 +557,12 @@ export class AgentInstaller {
     this.onBeforeReplaceAgent = options.onBeforeReplaceAgent;
     this.onAfterCleanupAgent = options.onAfterCleanupAgent;
     this.getActiveVersions = options.getActiveVersions;
+    this.getInstallExtractLimits =
+      options.getInstallExtractLimits ??
+      (() => ({
+        maxTotalBytes: DEFAULT_MAX_EXTRACT_BYTES,
+        maxFiles: DEFAULT_MAX_EXTRACT_FILES,
+      }));
     this.lockTimeoutMs = options.lockTimeoutMs ?? LOCK_TIMEOUT_MS;
     this.lockHeartbeatMs = options.lockHeartbeatMs ?? LOCK_HEARTBEAT_MS;
     this.lockStaleMs = options.lockStaleMs ?? LOCK_STALE_MS;
@@ -923,8 +985,15 @@ export class AgentInstaller {
       });
 
       let lastReportedPct = 0;
+      const limits = resolveInstallLimits(
+        target.sha256,
+        this.getInstallExtractLimits()
+      );
       const dl = await downloadToFile(target.archive, downloadPath, {
         expectedSha256: target.sha256,
+        // Keep the compressed-download cap in step with the extraction cap so
+        // a raised maxExtractBytes is not blocked by the generic 1 GiB default.
+        maxBytes: limits?.maxTotalBytes,
         signal,
         onProgress: (downloaded, total) => {
           if (total && total > 0) {
@@ -955,7 +1024,7 @@ export class AgentInstaller {
         await fs.promises.mkdir(path.dirname(destExec), { recursive: true });
         await fs.promises.rename(downloadPath, destExec);
       } else {
-        await extractArchive(downloadPath, stagingDir, format);
+        await extractArchive(downloadPath, stagingDir, format, limits);
         await fs.promises.rm(downloadPath, { force: true }).catch(() => {});
       }
 

@@ -237,6 +237,20 @@
           "scope": "application",
           "description": "Git repository URL for fetching ACP agent metadata, installation definitions, and icons."
         },
+        "vscode-acp-chat.maxExtractBytes": {
+          "type": "number",
+          "default": 2147483648,
+          "minimum": 1,
+          "scope": "application",
+          "description": "Maximum total extracted size in bytes allowed when unpacking a SHA-256 verified managed agent binary archive; also caps the compressed archive download. Raise this if installing a large agent fails with 'Archive exceeds maximum extracted size' or 'Download exceeds maximum allowed size'. Defaults to 2 GiB (2147483648 bytes). Archives without a checksum keep the conservative 512 MB default."
+        },
+        "vscode-acp-chat.maxExtractFiles": {
+          "type": "number",
+          "default": 100000,
+          "minimum": 1,
+          "scope": "application",
+          "description": "Maximum number of extracted entries (files and directories) allowed when unpacking a SHA-256 verified managed agent binary archive. Raise this if installing a large agent fails with 'Archive exceeds maximum file count'. Defaults to 100000 entries. Archives without a checksum keep the conservative 10000 default."
+        },
         "vscode-acp-chat.customAgents": {
           "type": "array",
           "default": [],

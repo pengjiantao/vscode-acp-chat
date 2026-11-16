@@ -9,11 +9,17 @@ import * as tarStream from "tar-stream";
 import {
   AgentInstaller,
   compareSemver,
+  DEFAULT_MAX_EXTRACT_BYTES,
+  DEFAULT_MAX_EXTRACT_FILES,
   getCandidatePlatformKeys,
   parseNpmPackageSpec,
   parseUvxPackageSpec,
+  readInstallExtractLimits,
+  resolveInstallLimits,
+  resolvePositiveLimit,
   selectDistribution,
 } from "../acp/agent-installer";
+import type { InstallExtractLimits } from "../acp/agent-installer";
 import { AgentPool } from "../acp/agent-pool";
 import type { AgentConfig } from "../acp/agents";
 import type { ACPClient, ACPConnectionState } from "../acp/client";
@@ -25,7 +31,7 @@ async function buildTarGzBuffer(
   entries: Array<{
     name: string;
     content?: string;
-    type?: "file" | "symlink";
+    type?: "file" | "directory" | "symlink";
     linkname?: string;
   }>
 ): Promise<Buffer> {
@@ -47,6 +53,8 @@ async function buildTarGzBuffer(
         type: "symlink",
         linkname: e.linkname ?? "/etc/passwd",
       });
+    } else if (e.type === "directory") {
+      pack.entry({ name: e.name, type: "directory", mode: 0o755 });
     } else {
       pack.entry({ name: e.name, type: "file", mode: 0o755 }, e.content ?? "");
     }
@@ -54,6 +62,78 @@ async function buildTarGzBuffer(
   pack.finalize();
   return done;
 }
+
+function crc32(buf: Buffer): number {
+  let crc = 0xffffffff;
+  for (const byte of buf) {
+    crc ^= byte;
+    for (let i = 0; i < 8; i++) {
+      crc = (crc >>> 1) ^ (crc & 1 ? 0xedb88320 : 0);
+    }
+  }
+  return (crc ^ 0xffffffff) >>> 0;
+}
+
+/** Build a minimal stored (uncompressed) ZIP without pulling in a writer lib. */
+function buildZipBuffer(
+  entries: Array<{ name: string; content?: string }>
+): Buffer {
+  const locals: Buffer[] = [];
+  const centrals: Buffer[] = [];
+  let offset = 0;
+
+  for (const entry of entries) {
+    const name = Buffer.from(entry.name, "utf8");
+    const data = Buffer.from(entry.content ?? "", "utf8");
+    const checksum = crc32(data);
+    const directory = entry.name.endsWith("/");
+
+    const local = Buffer.alloc(30);
+    local.writeUInt32LE(0x04034b50, 0);
+    local.writeUInt16LE(20, 4); // version needed
+    // flags, method (stored), time and date are all zero
+    local.writeUInt32LE(checksum, 14);
+    local.writeUInt32LE(data.length, 18);
+    local.writeUInt32LE(data.length, 22);
+    local.writeUInt16LE(name.length, 26);
+    const localRecord = Buffer.concat([local, name, data]);
+    locals.push(localRecord);
+
+    const central = Buffer.alloc(46);
+    central.writeUInt32LE(0x02014b50, 0);
+    central.writeUInt16LE(20, 4); // version made by
+    central.writeUInt16LE(20, 6); // version needed
+    // flags, method (stored), time and date are all zero
+    central.writeUInt32LE(checksum, 16);
+    central.writeUInt32LE(data.length, 20);
+    central.writeUInt32LE(data.length, 24);
+    central.writeUInt16LE(name.length, 28);
+    central.writeUInt32LE(directory ? 0x10 : 0, 38); // external attrs
+    central.writeUInt32LE(offset, 42);
+    centrals.push(Buffer.concat([central, name]));
+
+    offset += localRecord.length;
+  }
+
+  const localBuf = Buffer.concat(locals);
+  const centralBuf = Buffer.concat(centrals);
+  const eocd = Buffer.alloc(22);
+  eocd.writeUInt32LE(0x06054b50, 0);
+  eocd.writeUInt16LE(entries.length, 8);
+  eocd.writeUInt16LE(entries.length, 10);
+  eocd.writeUInt32LE(centralBuf.length, 12);
+  eocd.writeUInt32LE(localBuf.length, 16);
+  return Buffer.concat([localBuf, centralBuf, eocd]);
+}
+
+/**
+ * Pre-generated tar.bz2 containing three directory entries and one file, kept
+ * static so the bzip2 branch needs no encoder dependency at test runtime.
+ */
+const TAR_BZ2_WITH_DIRS = Buffer.from(
+  "QlpoOTFBWSZTWSms2+UAAMdbkNGAQAD7hAhEcq1eAAQAAAgwALgMYTEyYCYAAxhMTJgJgAAqiKbTVNqZAz1IZpP1SxvrFNoucMwsRCu5MQUIrKFiFznJckT7KnrFcePyZi56SQkkQk+iSOmMOlj3Jo5SUiOZPArTkaGDjFSvWxc1iKUNGldTQwXIxnsd6vl4O7fs8ltXlttFzJ+smSyH+LuSKcKEgU1m3yg=",
+  "base64"
+);
 
 suite("AgentInstaller helpers", () => {
   test("compareSemver compares semver and calver segments numerically", () => {
@@ -277,6 +357,309 @@ suite("AgentInstaller", () => {
     assert.ok(launch);
     assert.ok(fs.existsSync(launch.command));
     assert.deepStrictEqual(launch.args, ["--acp"]);
+  });
+
+  test("honors the configured maxExtractBytes when extracting binary archives", async () => {
+    assert.strictEqual(DEFAULT_MAX_EXTRACT_BYTES, 2 * 1024 * 1024 * 1024);
+
+    const archiveBuf = await buildTarGzBuffer([
+      { name: "big-agent/bin/agent", content: "x".repeat(4096) },
+    ]);
+    const sha = crypto.createHash("sha256").update(archiveBuf).digest("hex");
+    routes.set("/big-agent.tar.gz", {
+      body: archiveBuf,
+      contentType: "application/gzip",
+    });
+    const entry = makeBinaryEntry(
+      "big-agent",
+      "1.0.0",
+      "/big-agent.tar.gz",
+      "bin/agent",
+      sha
+    );
+
+    const capped = new AgentInstaller({
+      storagePath: tmpRoot,
+      platformInfo: { platform: "linux", arch: "x64", isMusl: false },
+      // Larger than the compressed download, smaller than the 4096-byte file.
+      getInstallExtractLimits: () => ({
+        maxTotalBytes: 256,
+        maxFiles: DEFAULT_MAX_EXTRACT_FILES,
+      }),
+    });
+    await assert.rejects(
+      () => capped.installOrUpdate(entry),
+      /Archive exceeds maximum extracted size \(256 bytes\)/
+    );
+    assert.strictEqual(capped.resolveLaunchConfig("big-agent"), null);
+
+    const permissive = new AgentInstaller({
+      storagePath: tmpRoot,
+      platformInfo: { platform: "linux", arch: "x64", isMusl: false },
+      getInstallExtractLimits: () => ({
+        maxTotalBytes: DEFAULT_MAX_EXTRACT_BYTES,
+        maxFiles: DEFAULT_MAX_EXTRACT_FILES,
+      }),
+    });
+    const rec = await permissive.installOrUpdate(entry);
+    assert.strictEqual(rec.version, "1.0.0");
+    assert.ok(permissive.resolveLaunchConfig("big-agent"));
+  });
+
+  test("honors the configured maxExtractFiles when extracting binary archives", async () => {
+    assert.strictEqual(DEFAULT_MAX_EXTRACT_FILES, 100_000);
+
+    const archiveBuf = await buildTarGzBuffer([
+      { name: "many-files/bin/agent", content: "agent" },
+      { name: "many-files/lib/one.js", content: "one" },
+      { name: "many-files/lib/two.js", content: "two" },
+    ]);
+    const sha = crypto.createHash("sha256").update(archiveBuf).digest("hex");
+    routes.set("/many-files.tar.gz", {
+      body: archiveBuf,
+      contentType: "application/gzip",
+    });
+    const entry = makeBinaryEntry(
+      "many-files",
+      "1.0.0",
+      "/many-files.tar.gz",
+      "bin/agent",
+      sha
+    );
+
+    const capped = new AgentInstaller({
+      storagePath: tmpRoot,
+      platformInfo: { platform: "linux", arch: "x64", isMusl: false },
+      getInstallExtractLimits: () => ({
+        maxTotalBytes: DEFAULT_MAX_EXTRACT_BYTES,
+        maxFiles: 1,
+      }),
+    });
+    await assert.rejects(
+      () => capped.installOrUpdate(entry),
+      /Archive exceeds maximum file count \(1\)/
+    );
+    assert.strictEqual(capped.resolveLaunchConfig("many-files"), null);
+
+    const permissive = new AgentInstaller({
+      storagePath: tmpRoot,
+      platformInfo: { platform: "linux", arch: "x64", isMusl: false },
+      getInstallExtractLimits: () => ({
+        maxTotalBytes: DEFAULT_MAX_EXTRACT_BYTES,
+        maxFiles: DEFAULT_MAX_EXTRACT_FILES,
+      }),
+    });
+    const rec = await permissive.installOrUpdate(entry);
+    assert.strictEqual(rec.version, "1.0.0");
+    assert.ok(permissive.resolveLaunchConfig("many-files"));
+  });
+
+  test("resolvePositiveLimit floors positive values and falls back on fractions, zero and non-finite values", () => {
+    assert.strictEqual(resolvePositiveLimit(16, 99), 16);
+    assert.strictEqual(resolvePositiveLimit(1.9, 99), 1);
+    assert.strictEqual(resolvePositiveLimit(0.5, 99), 99);
+    assert.strictEqual(resolvePositiveLimit(0, 99), 99);
+    assert.strictEqual(resolvePositiveLimit(-4, 99), 99);
+    assert.strictEqual(resolvePositiveLimit(Number.NaN, 99), 99);
+    assert.strictEqual(resolvePositiveLimit(Number.POSITIVE_INFINITY, 99), 99);
+  });
+
+  test("resolveInstallLimits only relaxes caps for checksum-verified archives", () => {
+    const raw: InstallExtractLimits = {
+      maxTotalBytes: 4096,
+      maxFiles: 3,
+    };
+    assert.strictEqual(resolveInstallLimits(undefined, raw), undefined);
+    assert.deepStrictEqual(resolveInstallLimits("a".repeat(64), raw), raw);
+    assert.deepStrictEqual(
+      resolveInstallLimits("a".repeat(64), {
+        maxTotalBytes: 0.5,
+        maxFiles: 0.5,
+      }),
+      {
+        maxTotalBytes: DEFAULT_MAX_EXTRACT_BYTES,
+        maxFiles: DEFAULT_MAX_EXTRACT_FILES,
+      }
+    );
+  });
+
+  test("production defaults stay in sync across constants, package.json, README and configuration", () => {
+    const pkg = JSON.parse(
+      fs.readFileSync(path.resolve(__dirname, "../../package.json"), "utf8")
+    ) as {
+      contributes: {
+        configuration: { properties: Record<string, { default?: number }> };
+      };
+    };
+    const props = pkg.contributes.configuration.properties;
+    assert.strictEqual(
+      props["vscode-acp-chat.maxExtractBytes"].default,
+      DEFAULT_MAX_EXTRACT_BYTES
+    );
+    assert.strictEqual(
+      props["vscode-acp-chat.maxExtractFiles"].default,
+      DEFAULT_MAX_EXTRACT_FILES
+    );
+
+    const readme = fs.readFileSync(
+      path.resolve(__dirname, "../../README.md"),
+      "utf8"
+    );
+    assert.ok(readme.includes(`\`${DEFAULT_MAX_EXTRACT_BYTES}\``));
+    assert.ok(readme.includes(`\`${DEFAULT_MAX_EXTRACT_FILES}\``));
+
+    assert.deepStrictEqual(readInstallExtractLimits(), {
+      maxTotalBytes: DEFAULT_MAX_EXTRACT_BYTES,
+      maxFiles: DEFAULT_MAX_EXTRACT_FILES,
+    });
+  });
+
+  test("installer falls back to the raised defaults when no limit getter is injected", () => {
+    const installer = new AgentInstaller({
+      storagePath: tmpRoot,
+      platformInfo: { platform: "linux", arch: "x64", isMusl: false },
+    });
+    const raw = (
+      installer as unknown as {
+        getInstallExtractLimits(): InstallExtractLimits;
+      }
+    ).getInstallExtractLimits();
+    assert.deepStrictEqual(raw, {
+      maxTotalBytes: DEFAULT_MAX_EXTRACT_BYTES,
+      maxFiles: DEFAULT_MAX_EXTRACT_FILES,
+    });
+  });
+
+  test("unverified archives keep the conservative generic extraction limits", async () => {
+    const archiveBuf = await buildTarGzBuffer([
+      { name: "unverified/bin/agent", content: "x".repeat(4096) },
+    ]);
+    routes.set("/unverified.tar.gz", {
+      body: archiveBuf,
+      contentType: "application/gzip",
+    });
+    const entry = makeBinaryEntry(
+      "unverified",
+      "1.0.0",
+      "/unverified.tar.gz",
+      "bin/agent"
+    );
+
+    // A 16-byte / 1-file cap would reject a verified archive. An archive
+    // without sha256 must ignore it and use the generic defaults instead.
+    const installer = new AgentInstaller({
+      storagePath: tmpRoot,
+      platformInfo: { platform: "linux", arch: "x64", isMusl: false },
+      getInstallExtractLimits: () => ({ maxTotalBytes: 16, maxFiles: 1 }),
+    });
+    const rec = await installer.installOrUpdate(entry);
+    assert.strictEqual(rec.version, "1.0.0");
+    assert.ok(installer.resolveLaunchConfig("unverified"));
+  });
+
+  test("download cap follows the configured extraction cap", async () => {
+    const archiveBuf = await buildTarGzBuffer([
+      { name: "download-cap/bin/agent", content: "agent" },
+    ]);
+    const sha = crypto.createHash("sha256").update(archiveBuf).digest("hex");
+    routes.set("/download-cap.tar.gz", {
+      body: archiveBuf,
+      contentType: "application/gzip",
+    });
+    const entry = makeBinaryEntry(
+      "download-cap",
+      "1.0.0",
+      "/download-cap.tar.gz",
+      "bin/agent",
+      sha
+    );
+
+    const capped = new AgentInstaller({
+      storagePath: tmpRoot,
+      platformInfo: { platform: "linux", arch: "x64", isMusl: false },
+      getInstallExtractLimits: () => ({
+        maxTotalBytes: 8,
+        maxFiles: DEFAULT_MAX_EXTRACT_FILES,
+      }),
+    });
+    await assert.rejects(
+      () => capped.installOrUpdate(entry),
+      /Download exceeds maximum allowed size/
+    );
+    assert.strictEqual(capped.resolveLaunchConfig("download-cap"), null);
+
+    const permissive = new AgentInstaller({
+      storagePath: tmpRoot,
+      platformInfo: { platform: "linux", arch: "x64", isMusl: false },
+      getInstallExtractLimits: () => ({
+        maxTotalBytes: 4096,
+        maxFiles: DEFAULT_MAX_EXTRACT_FILES,
+      }),
+    });
+    const rec = await permissive.installOrUpdate(entry);
+    assert.strictEqual(rec.version, "1.0.0");
+    assert.ok(permissive.resolveLaunchConfig("download-cap"));
+  });
+
+  test("tar.gz extraction counts directory entries against maxFiles", async () => {
+    const archiveBuf = await buildTarGzBuffer([
+      { name: "pkg/", type: "directory" },
+      { name: "pkg/lib/", type: "directory" },
+      { name: "pkg/bin/agent", content: "agent" },
+    ]);
+    const archivePath = path.join(tmpRoot, "dirs.tar.gz");
+    fs.writeFileSync(archivePath, archiveBuf);
+
+    await assert.rejects(
+      () =>
+        extractArchive(
+          archivePath,
+          path.join(tmpRoot, "tgz-capped"),
+          "tar.gz",
+          {
+            maxFiles: 2,
+          }
+        ),
+      /Archive exceeds maximum file count \(2\)/
+    );
+    const outDir = path.join(tmpRoot, "tgz-ok");
+    await extractArchive(archivePath, outDir, "tar.gz", { maxFiles: 3 });
+    assert.ok(fs.existsSync(path.join(outDir, "pkg/bin/agent")));
+  });
+
+  test("zip and tar.bz2 branches count directory entries against maxFiles", async () => {
+    const zipPath = path.join(tmpRoot, "dirs.zip");
+    fs.writeFileSync(
+      zipPath,
+      buildZipBuffer([
+        { name: "pkg/" },
+        { name: "pkg/lib/" },
+        { name: "pkg/bin/agent", content: "agent" },
+      ])
+    );
+    await assert.rejects(
+      () =>
+        extractArchive(zipPath, path.join(tmpRoot, "zip-capped"), "zip", {
+          maxFiles: 2,
+        }),
+      /Archive exceeds maximum file count \(2\)/
+    );
+    const zipOut = path.join(tmpRoot, "zip-ok");
+    await extractArchive(zipPath, zipOut, "zip", { maxFiles: 3 });
+    assert.ok(fs.existsSync(path.join(zipOut, "pkg/bin/agent")));
+
+    const bz2Path = path.join(tmpRoot, "dirs.tar.bz2");
+    fs.writeFileSync(bz2Path, TAR_BZ2_WITH_DIRS);
+    await assert.rejects(
+      () =>
+        extractArchive(bz2Path, path.join(tmpRoot, "bz2-capped"), "tar.bz2", {
+          maxFiles: 3,
+        }),
+      /Archive exceeds maximum file count \(3\)/
+    );
+    const bz2Out = path.join(tmpRoot, "bz2-ok");
+    await extractArchive(bz2Path, bz2Out, "tar.bz2", { maxFiles: 4 });
+    assert.ok(fs.existsSync(path.join(bz2Out, "pkg/bin/agent")));
   });
 
   test("retains at most 1 recent previous version across upgrades and handles EBUSY deferred cleanup", async () => {
