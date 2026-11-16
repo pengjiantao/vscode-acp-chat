@@ -2,6 +2,33 @@
 
 All notable changes to this project will be documented in this file. See [standard-version](https://github.com/conventional-changelog/standard-version) for commit guidelines.
 
+## [2.6.0](https://github.com/pengjiantao/vscode-acp-chat/compare/v2.5.0...v2.6.0) (2026-11-16)
+
+### Features
+
+- **acp:** handle session notice updates ([11e7cce](https://github.com/pengjiantao/vscode-acp-chat/commit/11e7cce7128d84a1fe502f28ba752e61917ca261))
+- **acp:** support boolean config options ([e3e35a7](https://github.com/pengjiantao/vscode-acp-chat/commit/e3e35a7192af4373a619ca1f6d68dc61b9c50258))
+- **agent-pool:** support isolated per-session-tree agent processes ([ed894a3](https://github.com/pengjiantao/vscode-acp-chat/commit/ed894a3df6091f37b4e80d10f107db3506b2eb7f))
+- **agents:** manage agents via ACP registry with local installs and icons ([dbf7172](https://github.com/pengjiantao/vscode-acp-chat/commit/dbf7172ca7fe0ed4cbe7aca1888e16117f74d459))
+- **agents:** unify installed and management picker rows ([a993458](https://github.com/pengjiantao/vscode-acp-chat/commit/a993458eb1003aa1e76cf9c2130c56a01cd958d1))
+- **chat:** render markdown in user messages ([86dba8f](https://github.com/pengjiantao/vscode-acp-chat/commit/86dba8f41e32baaecb15122346bf4d5fe4c5285d))
+- **notifications:** add optional desktop notifications ([ce665cb](https://github.com/pengjiantao/vscode-acp-chat/commit/ce665cb69eed9472565809eba763f5dbbadc5451))
+- **prompt-history:** store each prompt as an immutable file ([301b097](https://github.com/pengjiantao/vscode-acp-chat/commit/301b0979b0db2ef4ef0ad5f9b72a7bb7d8111e5f))
+
+### Bug Fixes
+
+- **deps:** patch high and critical audit vulnerabilities ([cc92903](https://github.com/pengjiantao/vscode-acp-chat/commit/cc92903d02a2ef8b43405abcb83e53b186aebafc))
+- **files:** keep line endings stable across agent reads and writes ([d0e8cf8](https://github.com/pengjiantao/vscode-acp-chat/commit/d0e8cf89f02ca96481681cdb4598c1daf0d41633))
+- normalize workspace cwd casing on Windows to unblock opencode v2 ([731697b](https://github.com/pengjiantao/vscode-acp-chat/commit/731697ba64b433e7388a9dc7290aabd2261aaef6))
+- **terminal:** kill the shell child when taskkill fails ([88bb2b3](https://github.com/pengjiantao/vscode-acp-chat/commit/88bb2b3ad4de866c0f5ae6769d61da48bccfb985))
+- **tool-output:** format nested raw output as JSON ([20334de](https://github.com/pengjiantao/vscode-acp-chat/commit/20334ded692d6cbda5bab1d94787ec10878d775b))
+- **ui:** color diff line counts ([d176476](https://github.com/pengjiantao/vscode-acp-chat/commit/d176476147d31a29f476d1e93d29789c1ff984d8))
+- **ui:** restore diff button hover background and icon contrast ([188344c](https://github.com/pengjiantao/vscode-acp-chat/commit/188344c62d469e15e203d4a6de4b0024aedc6d33))
+
+### Performance Improvements
+
+- **webview:** render toolbar once per committed metadata ([9df9284](https://github.com/pengjiantao/vscode-acp-chat/commit/9df9284f680648331fedbb6a64023f9ad62afc87))
+
 ## [2.5.0](https://github.com/pengjiantao/vscode-acp-chat/compare/v2.4.0...v2.5.0) (2026-08-31)
 
 ### Features

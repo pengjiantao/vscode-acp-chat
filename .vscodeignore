@@ -8,6 +8,7 @@
 .claude/**
 .mimocode/**
 .workbuddy/**
+.zcode/**
 screenshots/**
 
 # Sources & build inputs — only dist/ ships (see AGENTS.md)
