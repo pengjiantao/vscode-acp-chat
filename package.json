@@ -337,7 +337,7 @@
         },
         {
           "command": "vscode-acp-chat.forkSession",
-          "when": "view == vscode-acp-chat.chatView",
+          "when": "view == vscode-acp-chat.chatView && vscode-acp-chat.canForkSession",
           "group": "navigation@4"
         }
       ],

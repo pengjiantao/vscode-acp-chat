@@ -359,7 +359,12 @@ export function activate(context: vscode.ExtensionContext) {
     vscode.commands.registerCommand("vscode-acp-chat.forkSession", async () => {
       if (!chatProvider) return;
       const activeSessionId = chatProvider.getActiveSessionId();
-      if (!activeSessionId) return;
+      if (!activeSessionId) {
+        // Reachable from the Command Palette, where the button's `when` clause
+        // does not apply; keep the wording in sync with `forkSession()`.
+        vscode.window.showInformationMessage("No session available to fork");
+        return;
+      }
       try {
         await chatProvider.forkSession(activeSessionId);
       } catch (error) {
@@ -528,6 +533,7 @@ export function activate(context: vscode.ExtensionContext) {
 
   context.subscriptions.push({
     dispose: () => {
+      chatProvider?.dispose();
       agentPool?.dispose();
     },
   });
@@ -602,6 +608,7 @@ function updateStatusBar(): void {
  * Cleans up resources when the extension is deactivated.
  */
 export async function deactivate() {
+  chatProvider?.dispose();
   agentPool?.dispose();
   configureAgentServices(null, null);
   try {

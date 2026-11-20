@@ -31,6 +31,7 @@ import {
   inMemorySessionStore,
   isNewSession,
   type SessionInfo,
+  type StoredSessionRecord,
 } from "../acp/session-manager";
 import { DocumentSyncManager } from "../acp/document-sync";
 import {
@@ -70,6 +71,19 @@ import type {
 
 const SELECTED_AGENT_KEY = "vscode-acp-chat.selectedAgent";
 const AGENT_PREFS_KEY = "vscode-acp-chat.agentPreferences.v1";
+
+/**
+ * Context key gating the `view/title` Fork button. Set by
+ * `ChatViewProvider.syncForkContext()` and consumed by the `when` clause in
+ * `package.json`.
+ */
+export const CAN_FORK_SESSION_CONTEXT = "vscode-acp-chat.canForkSession";
+
+/** Test seam for the `setContext` IPC; defaults to the real VS Code command. */
+export type SetContextFn = (
+  key: string,
+  value: boolean
+) => void | Thenable<unknown>;
 
 interface AgentPreference {
   modeId?: string;
@@ -154,6 +168,11 @@ function openCustomAgentsSettings(): Thenable<unknown> {
     "workbench.action.openSettings",
     "vscode-acp-chat.customAgents"
   );
+}
+
+/** Adapt an unsubscribe callback to the `vscode.Disposable` shape. */
+function toDisposable(unsubscribe: () => void): vscode.Disposable {
+  return { dispose: unsubscribe };
 }
 
 /** SDK tool input is opaque; surface it to the webview as-is. */
@@ -296,8 +315,38 @@ export class ChatViewProvider
   private generatingSessions = new Set<string>();
 
   /**
+   * Identifies which `handleUserMessage()` call owns a session's
+   * `pendingPromptStarts` / `generating` flags. `stop` (and `closeSession`)
+   * clear the generating flag early, so a replacement turn may start before the
+   * stopped one unwinds; the late `finally` must not clear the newcomer's flags.
+   */
+  private generationTokens = new Map<string, symbol>();
+
+  /**
+   * Sessions with a prompt being dispatched (client lookup, lazy `loadSession`
+   * restore, storage bookkeeping) but not yet added to `generatingSessions`.
+   * Keeps the Fork button hidden across that window so a reconnect never
+   * flashes `false → true → false`.
+   */
+  private pendingPromptStarts = new Set<string>();
+
+  /**
+   * Sessions whose `forkSession()` is awaiting the async `findSession` lookup
+   * before it starts. Closes the re-entrancy window between the synchronous
+   * preflight and the fork RPC.
+   */
+  private pendingForkPreflights = new Set<string>();
+
+  private lastCanForkContext: boolean | null = null;
+  private isDisposed = false;
+  private disposables: vscode.Disposable[] = [];
+  private viewDisposables: vscode.Disposable[] = [];
+  private readonly setContextFn: SetContextFn;
+
+  /**
    * Test-only factory to construct a ChatViewProvider with a single mocked ACPClient or AgentPool.
    * Defaults to a no-op notification spec to avoid reading settings or launching native helpers.
+   * `setContextFn` records context updates instead of calling the real VS Code command.
    */
   public static createForTest(
     extensionUri: vscode.Uri,
@@ -305,7 +354,8 @@ export class ChatViewProvider
     globalState: vscode.Memento,
     desktopNotifications: DesktopNotificationSpec = {
       execute: async () => ({ success: true, data: "skipped" }),
-    }
+    },
+    setContextFn?: SetContextFn
   ): ChatViewProvider {
     if (clientOrPool instanceof AgentPool) {
       return new ChatViewProvider(
@@ -313,7 +363,8 @@ export class ChatViewProvider
         clientOrPool,
         globalState,
         new InMemoryPromptHistoryStore(),
-        desktopNotifications
+        desktopNotifications,
+        setContextFn
       );
     }
     const pool = new AgentPool({
@@ -324,7 +375,8 @@ export class ChatViewProvider
       pool,
       globalState,
       new InMemoryPromptHistoryStore(),
-      desktopNotifications
+      desktopNotifications,
+      setContextFn
     );
     // The test suite never registers real sessions, so seed the pool with the
     // active agent's client up-front. Without it, helpers that lookup clients
@@ -342,8 +394,13 @@ export class ChatViewProvider
     private readonly promptHistory: PromptHistory,
     private readonly desktopNotifications: DesktopNotificationSpec = new DesktopNotificationHandler(
       extensionUri.fsPath
-    )
+    ),
+    setContextFn?: SetContextFn
   ) {
+    this.setContextFn =
+      setContextFn ??
+      ((key, value) =>
+        vscode.commands.executeCommand("setContext", key, value));
     this.globalState = globalState;
     this.diffManager = new DiffManager();
     this.fileHandler = new FileHandler(this.diffManager);
@@ -379,39 +436,56 @@ export class ChatViewProvider
       this.agentPool.getActiveClients()
     );
 
-    vscode.workspace.registerTextDocumentContentProvider(
-      "acp-old-content",
-      this
+    this.disposables.push(
+      vscode.workspace.registerTextDocumentContentProvider(
+        "acp-old-content",
+        this
+      )
     );
 
     // Wire handlers for any newly created ACPClient in the pool
-    this.agentPool.onClientCreated((client, agentId) => {
-      this.wireClientHandlers(client, agentId);
-    });
+    this.disposables.push(
+      toDisposable(
+        this.agentPool.onClientCreated((client, agentId) => {
+          this.wireClientHandlers(client, agentId);
+        })
+      )
+    );
 
-    this.diffManager.onDidChange((sessionId, changes) => {
-      const config = vscode.workspace.getConfiguration("vscode-acp-chat");
-      const enabled = config.get<boolean>("enableDiffSummary", true);
-      if (enabled) {
-        this.postMessage({
-          type: "diffSummary",
-          sessionId:
-            sessionId === LEGACY_SESSION
-              ? (this.activeSessionId ?? undefined)
-              : sessionId,
-          changes: changes.map((c) => ({
-            path: c.path,
-            relativePath: vscode.workspace.asRelativePath(c.path),
-            // Normalize both sides for display: the original keeps its raw
-            // bytes inside DiffManager for rollback, and CRLF would otherwise
-            // leave a trailing \r on every rendered diff line.
-            oldText: c.oldText === null ? null : toLf(c.oldText),
-            newText: toLf(c.newText),
-            status: c.status,
-          })),
-        });
-      }
-    });
+    // Client creation/disposal and session count changes can all flip whether
+    // the active session is forkable (e.g. isolated processes per session).
+    this.disposables.push(
+      toDisposable(this.agentPool.onDidChange(() => this.syncForkContext()))
+    );
+
+    this.disposables.push(
+      this.diffManager.onDidChange((sessionId, changes) => {
+        const config = vscode.workspace.getConfiguration("vscode-acp-chat");
+        const enabled = config.get<boolean>("enableDiffSummary", true);
+        if (enabled) {
+          this.postMessage({
+            type: "diffSummary",
+            sessionId:
+              sessionId === LEGACY_SESSION
+                ? (this.activeSessionId ?? undefined)
+                : sessionId,
+            changes: changes.map((c) => ({
+              path: c.path,
+              relativePath: vscode.workspace.asRelativePath(c.path),
+              // Normalize both sides for display: the original keeps its raw
+              // bytes inside DiffManager for rollback, and CRLF would otherwise
+              // leave a trailing \r on every rendered diff line.
+              oldText: c.oldText === null ? null : toLf(c.oldText),
+              newText: toLf(c.newText),
+              status: c.status,
+            })),
+          });
+        }
+      })
+    );
+
+    // Seed the context to `false` so the button never flashes during startup.
+    this.syncForkContext();
   }
 
   private wireClientHandlers(client: ACPClient, agentId: string): void {
@@ -430,6 +504,7 @@ export class ChatViewProvider
           }
         }
       }
+      this.syncForkContext();
     });
 
     client.setOnSessionUpdate((notification) => {
@@ -509,7 +584,11 @@ export class ChatViewProvider
 
     webviewView.webview.html = this.getHtmlContent(webviewView.webview);
 
-    webviewView.webview.onDidReceiveMessage(async (message: WebviewMessage) => {
+    // A re-resolve (e.g. the view was dragged to another container) replaces
+    // the subscriptions; drop the previous set first.
+    this.disposeViewDisposables();
+
+    const messageHandler = async (message: WebviewMessage): Promise<void> => {
       // Messages cross the webview sandbox boundary; the union type is an
       // idealization, so the runtime guards in each case stay even where the
       // type marks fields required.
@@ -550,6 +629,7 @@ export class ChatViewProvider
               this.sendContextUsage(this.activeAgentId, this.activeSessionId);
             }
           }
+          this.syncForkContext();
           break;
         }
 
@@ -562,6 +642,7 @@ export class ChatViewProvider
             }
             this.sendSessionMetadata(this.activeAgentId, this.activeSessionId);
             this.sendContextUsage(this.activeAgentId, this.activeSessionId);
+            this.syncForkContext();
           }
           break;
         }
@@ -660,6 +741,9 @@ export class ChatViewProvider
             agentId: message.agentId,
             sessionId: message.sessionId,
           });
+          // Sync only once the cancel RPC settled: the button must not become
+          // clickable while the previous turn is still being torn down.
+          this.syncForkContext();
           break;
         }
 
@@ -825,7 +909,53 @@ export class ChatViewProvider
           break;
         }
       }
+    };
+
+    const messageSub =
+      webviewView.webview.onDidReceiveMessage?.(messageHandler);
+    if (messageSub) this.viewDisposables.push(messageSub);
+
+    const visibilitySub = webviewView.onDidChangeVisibility?.(() => {
+      if (webviewView.visible) this.syncForkContext();
     });
+    if (visibilitySub) this.viewDisposables.push(visibilitySub);
+
+    const disposeSub = webviewView.onDidDispose?.(() => {
+      this.disposeViewDisposables();
+      if (this.view === webviewView) {
+        this.view = undefined;
+      }
+    });
+    if (disposeSub) this.viewDisposables.push(disposeSub);
+
+    // A re-resolve after the view was moved keeps `openSessions`; sync now
+    // instead of waiting for the webview script's "ready" message.
+    this.syncForkContext();
+  }
+
+  private disposeViewDisposables(): void {
+    for (const disposable of this.viewDisposables.splice(0)) {
+      try {
+        disposable.dispose();
+      } catch {
+        // ignore
+      }
+    }
+  }
+
+  public dispose(): void {
+    if (this.isDisposed) return;
+    this.isDisposed = true;
+    this.disposeViewDisposables();
+    for (const disposable of this.disposables.splice(0)) {
+      try {
+        disposable.dispose();
+      } catch {
+        // ignore
+      }
+    }
+    this.documentSyncManager.dispose();
+    this.diffManager.dispose();
   }
 
   // -------------------------------------------------------------------
@@ -859,6 +989,7 @@ export class ChatViewProvider
       session: tempSessionTab,
       hasAvailableAgents: getAgentsWithStatus().some((a) => a.available),
     });
+    this.syncForkContext();
 
     const createPromise = (async (): Promise<SessionTab> => {
       const cwd = getWorkspaceRoot();
@@ -956,6 +1087,7 @@ export class ChatViewProvider
           newSessionId: sessionId,
           session: realSessionTab,
         });
+        this.syncForkContext();
 
         await this.restoreSessionPreferences(agentId, sessionId);
         this.sendSessionMetadata(agentId, sessionId);
@@ -978,6 +1110,7 @@ export class ChatViewProvider
           tab.isLoading = false;
           tab.error = errorMessage;
         }
+        this.syncForkContext();
         this.postMessage({
           type: "sessionLoadFailed",
           sessionId: tempSessionId,
@@ -993,6 +1126,7 @@ export class ChatViewProvider
         throw error;
       } finally {
         this.pendingSessionCreations.delete(tempSessionId);
+        this.syncForkContext();
       }
     })();
 
@@ -1035,45 +1169,156 @@ export class ChatViewProvider
     }
   }
 
+  /**
+   * Single source of truth for "can this session be forked right now".
+   *
+   * Shared by `canForkSession()` (drives the `view/title` button) and
+   * `forkSession()` (throws the returned message), so the button is only shown
+   * when clicking it would actually succeed. Purely synchronous by design: no
+   * storage lookups, so a burst of tab switches cannot race.
+   *
+   * @param options.requireConnected Require a live connection. `forkSession()`
+   * passes `false` to keep its reconnect-on-demand path working.
+   */
+  private getForkPreconditionError(
+    sessionId: string | null | undefined,
+    options?: { requireConnected?: boolean }
+  ): string | null {
+    if (!sessionId || !this.openSessions.has(sessionId)) {
+      return "No session available to fork";
+    }
+
+    const tab = this.openSessions.get(sessionId)!;
+
+    if (isNewSession(tab)) {
+      return "Cannot fork a new session. Please send some messages before forking.";
+    }
+
+    // `tab.error` is a one-way latch: a tab that failed to load is not a valid
+    // fork source until it is closed and reopened, even if a later prompt on it
+    // succeeds.
+    if (tab.error) {
+      return "Cannot fork a session that failed to load";
+    }
+
+    if (
+      this.generatingSessions.has(sessionId) ||
+      this.pendingPromptStarts.has(sessionId) ||
+      tab.isLoading ||
+      this.pendingSessionCreations.has(sessionId) ||
+      this.pendingSessionLoads.has(sessionId) ||
+      this.pendingForks.has(sessionId) ||
+      this.pendingForkPreflights.has(sessionId)
+    ) {
+      return "Session is busy, please wait until it is idle";
+    }
+
+    const client = this.agentPool.getSessionClientSync(tab.agentId, sessionId);
+    if (!client || (options?.requireConnected && !client.isConnected())) {
+      return `Agent "${tab.agentId}" is not connected`;
+    }
+
+    const caps = client.getAgentCapabilities();
+    // The pool inserts an entry before `connect()` completes, and
+    // `teardownConnection()` keeps the last capabilities. A client that never
+    // finished `initialize` (no caps, not connected) is "not connected" rather
+    // than "does not support fork".
+    if (!caps && !client.isConnected()) {
+      return `Agent "${tab.agentId}" is not connected`;
+    }
+    if (!caps?.sessionCapabilities?.fork) {
+      return "This agent does not support fork";
+    }
+
+    return null;
+  }
+
+  /**
+   * Whether the Fork button should be visible for the given session.
+   * Defaults to the active tab; only the active tab ever drives the context.
+   */
+  public canForkSession(
+    sessionId: string | null = this.activeSessionId
+  ): boolean {
+    return (
+      this.getForkPreconditionError(sessionId, { requireConnected: true }) ===
+      null
+    );
+  }
+
+  /**
+   * Push `canForkSession()` for the active tab into the
+   * `vscode-acp-chat.canForkSession` context key. Deduplicates unchanged
+   * values so streaming/high-frequency events cannot flood the IPC channel.
+   */
+  private syncForkContext(): void {
+    if (this.isDisposed) {
+      return;
+    }
+    const canFork = this.canForkSession();
+    if (canFork === this.lastCanForkContext) {
+      return;
+    }
+    this.lastCanForkContext = canFork;
+    const reportFailure = (error: unknown): void => {
+      console.warn("[Chat] Failed to update canForkSession context:", error);
+    };
+    // Delivered synchronously so rapid tab switches keep a deterministic order;
+    // the try/catch also covers an injected `setContextFn` that throws instead
+    // of returning a rejected thenable.
+    try {
+      void Promise.resolve(
+        this.setContextFn(CAN_FORK_SESSION_CONTEXT, canFork)
+      ).catch(reportFailure);
+    } catch (error) {
+      reportFailure(error);
+    }
+  }
+
   public async forkSession(sessionId: string): Promise<SessionTab> {
     const originalSessionId = sessionId;
-    if (!this.openSessions.has(originalSessionId)) {
-      throw new Error("No session available to fork");
+
+    // Same rules as the `view/title` button, minus the hard "connected" check:
+    // a disconnected-but-initialized client may be transparently reconnected by
+    // `getSessionClient` below.
+    const preflightError = this.getForkPreconditionError(originalSessionId, {
+      requireConnected: false,
+    });
+    if (preflightError) {
+      throw new Error(preflightError);
     }
 
     const originalTab = this.openSessions.get(originalSessionId)!;
     const agentId = originalTab.agentId;
 
-    const stored = await this.sessionManager.findSession(originalSessionId);
-    const isNew =
-      isNewSession(originalTab) || (stored ? isNewSession(stored) : false);
-    if (isNew) {
+    // Block concurrent fork attempts while the persisted record is being read.
+    this.pendingForkPreflights.add(originalSessionId);
+    this.syncForkContext();
+
+    let stored: StoredSessionRecord | undefined;
+    try {
+      stored = await this.sessionManager.findSession(originalSessionId);
+    } finally {
+      this.pendingForkPreflights.delete(originalSessionId);
+    }
+
+    // No `syncForkContext()` here on purpose: the tab itself looks forkable
+    // (only the persisted record disagrees), so a sync would emit `true` right
+    // before the command rejects. Leave the last value as-is; the next natural
+    // sync point re-evaluates from scratch.
+    if (stored && isNewSession(stored)) {
       throw new Error(
         "Cannot fork a new session. Please send some messages before forking."
       );
     }
 
-    // Idle check
-    if (
-      this.generatingSessions.has(originalSessionId) ||
-      originalTab.isLoading ||
-      this.pendingSessionCreations.has(originalSessionId) ||
-      this.pendingSessionLoads.has(originalSessionId) ||
-      this.pendingForks.has(originalSessionId)
-    ) {
-      throw new Error("Session is busy, please wait until it is idle");
-    }
-
-    const client = this.agentPool.getSessionClientSync(
-      agentId,
-      originalSessionId
-    );
-    if (!client) {
-      throw new Error(`Agent "${agentId}" is not connected`);
-    }
-    const caps = client.getAgentCapabilities();
-    if (!caps?.sessionCapabilities?.fork) {
-      throw new Error("This agent does not support fork");
+    // Re-check after the await: the tab may have gone busy or lost its client.
+    const postAwaitError = this.getForkPreconditionError(originalSessionId, {
+      requireConnected: false,
+    });
+    if (postAwaitError) {
+      this.syncForkContext();
+      throw new Error(postAwaitError);
     }
 
     const tempSessionId = `pending-fork-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`;
@@ -1100,6 +1345,7 @@ export class ChatViewProvider
       session: tempSessionTab,
       hasAvailableAgents: getAgentsWithStatus().some((a) => a.available),
     });
+    this.syncForkContext();
 
     const forkPromise = (async (): Promise<SessionTab> => {
       const cwd = getWorkspaceRoot();
@@ -1222,6 +1468,7 @@ export class ChatViewProvider
           newSessionId,
           session: realSessionTab,
         });
+        this.syncForkContext();
 
         // Unified clear: wipe frontend transcript + auxiliary state before the
         // frontend copy. The fork RPC may have partially replayed chunks, so
@@ -1260,6 +1507,7 @@ export class ChatViewProvider
         await this.webviewPostNotifier.waitForIdle();
 
         realSessionTab.isLoading = false;
+        this.syncForkContext();
         this.postMessage({
           type: "sessionLoaded",
           sessionId: newSessionId,
@@ -1286,6 +1534,7 @@ export class ChatViewProvider
           tab.isLoading = false;
           tab.error = errorMessage;
         }
+        this.syncForkContext();
         this.postMessage({
           type: "sessionLoadFailed",
           sessionId: tempSessionId,
@@ -1302,6 +1551,7 @@ export class ChatViewProvider
       } finally {
         this.pendingForks.delete(tempSessionId);
         this.pendingForks.delete(originalSessionId);
+        this.syncForkContext();
       }
     })();
 
@@ -1355,11 +1605,27 @@ export class ChatViewProvider
       }
     }
 
-    this.agentPool.unregisterSession(agentId, sessionId);
+    // Update local tab state *before* unregistering from the pool: in
+    // `isolated` mode `unregisterSession` notifies pool listeners (which sync
+    // the Fork context), and that must never observe an `activeSessionId`
+    // pointing at a tab that is already closing.
     this.openSessions.delete(sessionId);
     this.userMessageBuffers.delete(sessionId);
     this.diffManager.deleteSession(sessionId);
     this.plansBySession.delete(sessionId);
+
+    const closedActiveSession = this.activeSessionId === sessionId;
+    let nextTab: SessionTab | undefined;
+    if (closedActiveSession) {
+      const remaining = Array.from(this.openSessions.values());
+      nextTab = remaining[remaining.length - 1];
+      this.activeSessionId = nextTab ? nextTab.sessionId : null;
+      if (nextTab) {
+        this.activeAgentId = nextTab.agentId;
+      }
+    }
+
+    this.agentPool.unregisterSession(agentId, sessionId);
 
     // If the session was never used (newSession === true),
     // remove it from persistence so it does not appear in history. Closing a
@@ -1384,27 +1650,17 @@ export class ChatViewProvider
       agentId,
     });
 
-    // If the closed tab was the active one, switch focus to a remaining tab
-    // (if any). The "auto-create" path below fires whenever the close leaves
-    // the panel with zero tabs, regardless of whether the closed tab was the
-    // active one — that way closing the last tab always leaves a usable
-    // session open.
-    if (this.activeSessionId === sessionId) {
-      const remaining = Array.from(this.openSessions.values());
-      if (remaining.length > 0) {
-        const next = remaining[remaining.length - 1];
-        this.activeSessionId = next.sessionId;
-        this.activeAgentId = next.agentId;
-        this.postMessage({
-          type: "activeSessionChanged",
-          sessionId: next.sessionId,
-        });
-        this.sendSessionMetadata(this.activeAgentId, this.activeSessionId);
-        this.sendContextUsage(this.activeAgentId, this.activeSessionId);
-      } else {
-        this.activeSessionId = null;
-      }
+    // If the closed tab was the active one, announce the tab we switched to
+    // during the local-state update above.
+    if (closedActiveSession && nextTab) {
+      this.postMessage({
+        type: "activeSessionChanged",
+        sessionId: nextTab.sessionId,
+      });
+      this.sendSessionMetadata(this.activeAgentId, nextTab.sessionId);
+      this.sendContextUsage(this.activeAgentId, nextTab.sessionId);
     }
+    this.syncForkContext();
 
     // If the close left the panel with zero open tabs, automatically start a
     // fresh session using the same agent as the closed tab so the panel never
@@ -1445,6 +1701,7 @@ export class ChatViewProvider
       });
       this.sendSessionMetadata(targetAgentId, sessionId);
       this.sendContextUsage(targetAgentId, sessionId);
+      this.syncForkContext();
       return;
     }
 
@@ -1508,6 +1765,7 @@ export class ChatViewProvider
       type: "sessionCreated",
       session: sessionTab,
     });
+    this.syncForkContext();
 
     const loadPromise = (async (): Promise<void> => {
       const cwd = getWorkspaceRoot();
@@ -1541,6 +1799,10 @@ export class ChatViewProvider
         const errorMessage =
           error instanceof Error ? error.message : JSON.stringify(error);
         sessionTab.isLoading = false;
+        // Latch the failure: `canForkSession()` refuses any tab with an error
+        // until the tab is closed and reopened.
+        sessionTab.error = errorMessage;
+        this.syncForkContext();
         this.postMessage({
           type: "sessionLoadFailed",
           sessionId,
@@ -1555,6 +1817,7 @@ export class ChatViewProvider
         });
       } finally {
         this.pendingSessionLoads.delete(sessionId);
+        this.syncForkContext();
       }
     })();
 
@@ -1584,16 +1847,29 @@ export class ChatViewProvider
       }
     }
 
-    // 3. Unregister session from agent pool
-    this.agentPool.unregisterSession(agentId, sessionId);
+    // 3. Update local tab state before unregistering (see closeSession: the
+    // pool's change notification must not observe a closing active tab).
     this.plansBySession.delete(sessionId);
-
-    // 4. If the session is open, clean up UI state
     const closingTab = this.openSessions.get(sessionId);
+    let nextTab: SessionTab | undefined;
+    const closedActiveSession = this.activeSessionId === sessionId;
     if (closingTab) {
       this.openSessions.delete(sessionId);
       this.userMessageBuffers.delete(sessionId);
+      if (closedActiveSession) {
+        const remaining = Array.from(this.openSessions.values());
+        nextTab = remaining[remaining.length - 1];
+        this.activeSessionId = nextTab ? nextTab.sessionId : null;
+        if (nextTab) {
+          this.activeAgentId = nextTab.agentId;
+        }
+      }
+    }
 
+    this.agentPool.unregisterSession(agentId, sessionId);
+
+    // 4. If the session was open, clean up UI state
+    if (closingTab) {
       // Send sessionClosed message to webview
       this.postMessage({
         type: "sessionClosed",
@@ -1601,23 +1877,16 @@ export class ChatViewProvider
         agentId,
       });
 
-      // If the deleted session was active, switch to another one
-      if (this.activeSessionId === sessionId) {
-        const remaining = Array.from(this.openSessions.values());
-        if (remaining.length > 0) {
-          const next = remaining[remaining.length - 1];
-          this.activeSessionId = next.sessionId;
-          this.activeAgentId = next.agentId;
-          this.postMessage({
-            type: "activeSessionChanged",
-            sessionId: next.sessionId,
-          });
-          this.sendSessionMetadata(this.activeAgentId, this.activeSessionId);
-          this.sendContextUsage(this.activeAgentId, this.activeSessionId);
-        } else {
-          this.activeSessionId = null;
-        }
+      // If the deleted session was active, announce the tab we switched to
+      if (closedActiveSession && nextTab) {
+        this.postMessage({
+          type: "activeSessionChanged",
+          sessionId: nextTab.sessionId,
+        });
+        this.sendSessionMetadata(this.activeAgentId, nextTab.sessionId);
+        this.sendContextUsage(this.activeAgentId, nextTab.sessionId);
       }
+      this.syncForkContext();
 
       // If no open sessions remain, auto-create a replacement when an agent is usable
       if (this.openSessions.size === 0) {
@@ -1790,6 +2059,7 @@ export class ChatViewProvider
       await this.ensureValidSessionModel(agentId, sessionId);
 
       sessionTab.isLoading = false;
+      this.syncForkContext();
       this.postMessage({
         type: "sessionLoaded",
         sessionId,
@@ -1812,6 +2082,10 @@ export class ChatViewProvider
       const errorMessage =
         error instanceof Error ? error.message : JSON.stringify(error);
       sessionTab.isLoading = false;
+      // Without this the tab would look idle to `canForkSession()` and light up
+      // the Fork button on a session that failed to load.
+      sessionTab.error = errorMessage;
+      this.syncForkContext();
       this.postMessage({
         type: "sessionLoadFailed",
         sessionId,
@@ -2200,143 +2474,181 @@ export class ChatViewProvider
     const resolvedSessionId = sessionId;
     if (!this.openSessions.has(resolvedSessionId)) return;
 
+    // Reject duplicate sends before any context change: a retry during a
+    // reconnect must not restart the button's visibility cycle.
+    if (
+      this.generatingSessions.has(resolvedSessionId) ||
+      this.pendingPromptStarts.has(resolvedSessionId)
+    ) {
+      return;
+    }
+
     const cwd = getWorkspaceRoot();
-    const { client, isFreshProcess } = await this.agentPool.getSessionClient(
-      agentId,
-      cwd,
-      resolvedSessionId
-    );
 
-    const isSessionLoaded = this.agentPool.isSessionLoadedOnClient(
-      client,
-      resolvedSessionId
-    );
-    if (isFreshProcess || !isSessionLoaded) {
-      const caps = client.getAgentCapabilities();
-      if (caps?.loadSession) {
-        try {
-          await this.loadSessionWithAuth(client, agentId, {
-            sessionId: resolvedSessionId,
-            cwd,
-            additionalDirectories: getAdditionalDirectories(),
-          });
-          this.agentPool.markSessionLoadedOnClient(client, resolvedSessionId);
-          this.sendSessionMetadata(agentId, resolvedSessionId);
-          this.sendContextUsage(agentId, resolvedSessionId);
-        } catch (loadErr) {
-          console.warn(
-            `[Chat] Failed to restore session ${resolvedSessionId} on process:`,
-            loadErr
-          );
-        }
-      }
-    }
+    // Claim the turn *before* publishing either busy flag: a `stop` clears
+    // `generatingSessions` early, so a replacement turn can already be inside
+    // its dispatch window when the stopped turn unwinds. Both the dispatch
+    // (`pendingPromptStarts`) and generating flags belong to whichever token
+    // is current, and only the owner may clear them.
+    const generationToken = Symbol("turn");
+    this.generationTokens.set(resolvedSessionId, generationToken);
 
-    // --- newSession handling ---
-    const stored = await this.sessionManager.findSession(resolvedSessionId);
-    const isNew =
-      (stored ? isNewSession(stored) : false) ||
-      activeSession.newSession === true;
-    if (isNew) {
-      const newTitle =
-        text.trim().length > 0 && activeSession.title.startsWith("Session ")
-          ? text.trim().length > 30
-            ? text.trim().substring(0, 30) + "..."
-            : text.trim()
-          : undefined;
-      if (newTitle !== undefined) {
-        activeSession.title = newTitle;
-      }
-      activeSession.newSession = false;
-      if (stored) {
-        const effectiveAgentId = stored.agentId || agentId;
-        await this.sessionManager.markSessionUsed(
-          effectiveAgentId,
-          resolvedSessionId,
-          newTitle
-        );
-      } else {
-        await this.sessionManager.recordSession(
-          agentId,
-          resolvedSessionId,
-          cwd,
-          newTitle,
-          { newSession: false }
-        );
-      }
-      this.postMessage({
-        type: "sessionUpdated",
-        agentId,
-        sessionId: resolvedSessionId,
-        title: newTitle,
-        newSession: false,
-      });
-    }
-
-    if (this.generatingSessions.has(resolvedSessionId)) return;
-    this.generatingSessions.add(resolvedSessionId);
-
-    this.postMessage({
-      type: "userMessage",
-      agentId,
-      sessionId: resolvedSessionId,
-      text,
-      images,
-      mentions,
-    });
+    // Hide the Fork button from here until the turn ends. `generatingSessions`
+    // is only populated after the client lookup and the optional lazy
+    // `loadSession` restore, and those can trigger a reconnect that would
+    // otherwise re-show the button for a moment.
+    this.pendingPromptStarts.add(resolvedSessionId);
+    this.syncForkContext();
 
     try {
+      const { client, isFreshProcess } = await this.agentPool.getSessionClient(
+        agentId,
+        cwd,
+        resolvedSessionId
+      );
+
+      const isSessionLoaded = this.agentPool.isSessionLoadedOnClient(
+        client,
+        resolvedSessionId
+      );
+      if (isFreshProcess || !isSessionLoaded) {
+        const caps = client.getAgentCapabilities();
+        if (caps?.loadSession) {
+          try {
+            await this.loadSessionWithAuth(client, agentId, {
+              sessionId: resolvedSessionId,
+              cwd,
+              additionalDirectories: getAdditionalDirectories(),
+            });
+            this.agentPool.markSessionLoadedOnClient(client, resolvedSessionId);
+            this.sendSessionMetadata(agentId, resolvedSessionId);
+            this.sendContextUsage(agentId, resolvedSessionId);
+          } catch (loadErr) {
+            console.warn(
+              `[Chat] Failed to restore session ${resolvedSessionId} on process:`,
+              loadErr
+            );
+          }
+        }
+      }
+
+      // --- newSession handling ---
+      const stored = await this.sessionManager.findSession(resolvedSessionId);
+      const isNew =
+        (stored ? isNewSession(stored) : false) ||
+        activeSession.newSession === true;
+      if (isNew) {
+        const newTitle =
+          text.trim().length > 0 && activeSession.title.startsWith("Session ")
+            ? text.trim().length > 30
+              ? text.trim().substring(0, 30) + "..."
+              : text.trim()
+            : undefined;
+        if (newTitle !== undefined) {
+          activeSession.title = newTitle;
+        }
+        activeSession.newSession = false;
+        if (stored) {
+          const effectiveAgentId = stored.agentId || agentId;
+          await this.sessionManager.markSessionUsed(
+            effectiveAgentId,
+            resolvedSessionId,
+            newTitle
+          );
+        } else {
+          await this.sessionManager.recordSession(
+            agentId,
+            resolvedSessionId,
+            cwd,
+            newTitle,
+            { newSession: false }
+          );
+        }
+        this.postMessage({
+          type: "sessionUpdated",
+          agentId,
+          sessionId: resolvedSessionId,
+          title: newTitle,
+          newSession: false,
+        });
+      }
+
+      // The top-of-function guard (plus `pendingPromptStarts`, which is still
+      // set here) is authoritative: no other turn can have started meanwhile,
+      // so this call owns the generating flag for the rest of the dispatch.
+      this.generatingSessions.add(resolvedSessionId);
+      this.pendingPromptStarts.delete(resolvedSessionId);
+
       this.postMessage({
-        type: "streamStart",
+        type: "userMessage",
         agentId,
         sessionId: resolvedSessionId,
-      });
-
-      const response = await client.sendMessage(
         text,
         images,
         mentions,
-        resolvedSessionId
-      );
-      await this.finalizePendingToolCalls(response.stopReason);
-      this.postMessage({
-        type: "streamEnd",
-        agentId,
-        sessionId: resolvedSessionId,
-        stopReason: response.stopReason,
       });
-      if (
-        response.stopReason !== "cancelled" &&
-        this.generatingSessions.has(resolvedSessionId) &&
-        this.openSessions.has(resolvedSessionId)
-      ) {
-        this.notifyDesktop("Response finished", agentId, resolvedSessionId);
-      }
-    } catch (error) {
-      console.error("[Chat] Error in handleUserMessage:", error);
-      const errorMessage =
-        error instanceof Error ? error.message : JSON.stringify(error);
-      await this.finalizePendingToolCalls("error");
-      this.postMessage({
-        type: "error",
-        agentId,
-        sessionId: resolvedSessionId,
-        text: `Error: ${errorMessage}`,
-      });
-      this.postMessage({
-        type: "streamEnd",
-        agentId,
-        sessionId: resolvedSessionId,
-        stopReason: "error",
-      });
-      if (
-        this.generatingSessions.has(resolvedSessionId) &&
-        this.openSessions.has(resolvedSessionId)
-      ) {
-        this.notifyDesktop("Response failed", agentId, resolvedSessionId);
+
+      try {
+        this.postMessage({
+          type: "streamStart",
+          agentId,
+          sessionId: resolvedSessionId,
+        });
+
+        const response = await client.sendMessage(
+          text,
+          images,
+          mentions,
+          resolvedSessionId
+        );
+        await this.finalizePendingToolCalls(response.stopReason);
+        this.postMessage({
+          type: "streamEnd",
+          agentId,
+          sessionId: resolvedSessionId,
+          stopReason: response.stopReason,
+        });
+        if (
+          response.stopReason !== "cancelled" &&
+          this.generatingSessions.has(resolvedSessionId) &&
+          this.openSessions.has(resolvedSessionId)
+        ) {
+          this.notifyDesktop("Response finished", agentId, resolvedSessionId);
+        }
+      } catch (error) {
+        console.error("[Chat] Error in handleUserMessage:", error);
+        const errorMessage =
+          error instanceof Error ? error.message : JSON.stringify(error);
+        await this.finalizePendingToolCalls("error");
+        this.postMessage({
+          type: "error",
+          agentId,
+          sessionId: resolvedSessionId,
+          text: `Error: ${errorMessage}`,
+        });
+        this.postMessage({
+          type: "streamEnd",
+          agentId,
+          sessionId: resolvedSessionId,
+          stopReason: "error",
+        });
+        if (
+          this.generatingSessions.has(resolvedSessionId) &&
+          this.openSessions.has(resolvedSessionId)
+        ) {
+          this.notifyDesktop("Response failed", agentId, resolvedSessionId);
+        }
       }
     } finally {
-      this.generatingSessions.delete(resolvedSessionId);
+      // Only release the turn this call started. `stop` clears the flags
+      // early, and the user may have started a replacement turn (possibly
+      // still in its dispatch window) before this one unwound.
+      if (this.generationTokens.get(resolvedSessionId) === generationToken) {
+        this.generationTokens.delete(resolvedSessionId);
+        this.pendingPromptStarts.delete(resolvedSessionId);
+        this.generatingSessions.delete(resolvedSessionId);
+      }
+      this.syncForkContext();
     }
   }
 
@@ -3495,6 +3807,7 @@ export class ChatViewProvider
           });
           this.sendSessionMetadata(this.activeAgentId, this.activeSessionId);
           this.sendContextUsage(this.activeAgentId, this.activeSessionId);
+          this.syncForkContext();
         }
         await vscode.commands.executeCommand("vscode-acp-chat.chatView.focus");
       }
