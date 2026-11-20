@@ -1034,12 +1034,17 @@ export class ACPClient {
       // Store agent context for later use
       this.agentCtx = agentCtx;
 
-      this.setState("connected");
-      await this.reloadMcpServers();
+      // Publish capabilities and MCP config before the "connected" event so any
+      // listener reacting to it already sees a fully initialized client. Doing
+      // this after `setState("connected")` also turns a `reloadMcpServers()`
+      // failure into a bogus "connecting" → "connected" → "error" sequence.
       // Note: SDK v1 initialize validates outbound requests but passes raw inbound
       // responses through without stripping unregistered capabilities like NES (nes.*).
       this.agentCapabilities = initResponse.agentCapabilities ?? null;
       this.authMethods = initResponse.authMethods ?? [];
+      await this.reloadMcpServers();
+
+      this.setState("connected");
       return initResponse;
     } catch (error) {
       this.setState("error");

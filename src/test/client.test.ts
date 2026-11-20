@@ -232,6 +232,43 @@ suite("ACPClient with Mock Server", () => {
       }
     });
 
+    test("should expose agent capabilities when the connected event fires", async () => {
+      let capabilitiesAtConnected: unknown = undefined;
+      client.setOnStateChange((state) => {
+        if (state === "connected") {
+          capabilitiesAtConnected = client.getAgentCapabilities();
+        }
+      });
+
+      await client.connect();
+
+      assert.ok(
+        capabilitiesAtConnected,
+        "listeners must see capabilities at the moment 'connected' fires"
+      );
+      assert.strictEqual(
+        capabilitiesAtConnected,
+        client.getAgentCapabilities()
+      );
+    });
+
+    test("should not emit connected when reloadMcpServers fails", async () => {
+      const states: string[] = [];
+      client.setOnStateChange((state) => states.push(state));
+      (client as any).reloadMcpServers = async () => {
+        throw new Error("mcp reload failed");
+      };
+
+      await assert.rejects(client.connect(), /mcp reload failed/);
+      assert.deepStrictEqual(
+        states,
+        ["connecting", "error"],
+        "'connected' must not be reported before initialization completes"
+      );
+      assert.strictEqual(client.isConnected(), false);
+      assert.strictEqual(client.getState(), "error");
+    });
+
     test("should notify multiple state change listeners", async () => {
       const states1: string[] = [];
       const states2: string[] = [];
