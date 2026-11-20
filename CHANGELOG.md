@@ -2,6 +2,13 @@
 
 All notable changes to this project will be documented in this file. See [standard-version](https://github.com/conventional-changelog/standard-version) for commit guidelines.
 
+## [2.7.0](https://github.com/pengjiantao/vscode-acp-chat/compare/v2.6.0...v2.7.0) (2026-11-20)
+
+### Features
+
+- **agents:** allow configuring binary archive extraction limits ([7ac2159](https://github.com/pengjiantao/vscode-acp-chat/commit/7ac2159ecbb1a7c6966529be64312c7f4997b030))
+- **webview:** add single-line session toolbar with overflow menu ([2916684](https://github.com/pengjiantao/vscode-acp-chat/commit/29166844619b752cc1e73db70333e8c31d6aca99))
+
 ## [2.6.0](https://github.com/pengjiantao/vscode-acp-chat/compare/v2.5.0...v2.6.0) (2026-11-16)
 
 ### Features
