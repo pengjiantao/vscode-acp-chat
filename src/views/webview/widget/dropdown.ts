@@ -9,18 +9,8 @@
 
 import { escapeHtml } from "../html-utils";
 import type { DropdownOption } from "../types";
+import { getItemDescPopover, hideItemDescPopover } from "./desc-popover";
 import { TooltipManager } from "./tooltip";
-
-/** Layout and positioning constants for the item-level description popover. */
-const OFFSCREEN_MEASURE_POS_PX = -9999;
-const MIN_SIDE_AVAIL_PX = 140;
-const MAX_DESC_WIDTH_PX = 280;
-const MIN_DESC_WIDTH_PX = 100;
-const VIEWPORT_PADDING_PX = 8;
-const SIDE_GAP_PX = 6;
-const NON_OVERLAP_BUFFER_PX = 4;
-const DEFAULT_VIEWPORT_W = 800;
-const DEFAULT_VIEWPORT_H = 600;
 
 export class Dropdown {
   private element: HTMLElement;
@@ -31,11 +21,14 @@ export class Dropdown {
   private selectedId: string | null = null;
   private onChange?: (id: string) => void;
   private onStarToggle?: (id: string, isStarred: boolean) => void;
-  private isOpen = false;
+  private openState = false;
   private customTitle: string | null = null;
-  private cachedDescPopoverEl?: HTMLElement;
+
+  /** Invoked after the popover opens, so siblings can close themselves. */
+  onOpen?: () => void;
+
   private readonly onDocumentClick = (e: Event): void => {
-    if (this.isOpen && !this.element.contains(e.target as Node)) {
+    if (this.openState && !this.element.contains(e.target as Node)) {
       this.close();
     }
   };
@@ -68,7 +61,7 @@ export class Dropdown {
    * Pass `null` to revert to the default (selected option name).
    *
    * Note: `acp-title` is applied directly to `this.element` (the container),
-   * and is automatically stripped while `this.isOpen` is true so it never
+   * and is automatically stripped while the popover is open so it never
    * competes with open popovers or item-level hover descriptions.
    */
   setCustomTitle(title: string | null): void {
@@ -77,7 +70,7 @@ export class Dropdown {
   }
 
   private updateTitleAttribute(): void {
-    if (this.isOpen) {
+    if (this.openState) {
       this.element.removeAttribute("acp-title");
     } else {
       const option = this.options.find(
@@ -177,24 +170,30 @@ export class Dropdown {
 
   /** Toggle the open / closed state. */
   toggle(): void {
-    if (this.isOpen) this.close();
+    if (this.openState) this.close();
     else this.open();
+  }
+
+  /** Whether the popover is currently open. */
+  isOpen(): boolean {
+    return this.openState;
   }
 
   /** Open the popover and adjust its position. */
   open(): void {
-    this.isOpen = true;
+    this.openState = true;
     this.element.classList.add("open");
     // Strip acp-title on the root wrapper so TooltipManager won't trigger while open
     this.updateTitleAttribute();
     // Force hide any active property tooltip immediately via TooltipManager single source of truth
     TooltipManager.hideActive(this.element.ownerDocument);
+    this.onOpen?.();
     this.adjustPosition();
   }
 
   /** Close the popover. */
   close(): void {
-    this.isOpen = false;
+    this.openState = false;
     this.element.classList.remove("open");
     this.popover.style.left = "";
     // Restore acp-title on the root wrapper
@@ -204,129 +203,16 @@ export class Dropdown {
 
   /** Release the document listener when a dynamic dropdown is removed. */
   dispose(): void {
-    if (this.isOpen) this.close();
+    if (this.openState) this.close();
     this.element.ownerDocument.removeEventListener(
       "click",
       this.onDocumentClick
     );
   }
 
-  /**
-   * Get or create the cached floating DOM element for item-level descriptions.
-   */
-  private getItemDescPopover(): HTMLElement {
-    if (this.cachedDescPopoverEl?.isConnected) {
-      return this.cachedDescPopoverEl;
-    }
-    const doc = this.element.ownerDocument;
-    let popover = doc.querySelector<HTMLElement>(
-      ".acp-dropdown-item-desc-popover"
-    );
-    if (!popover) {
-      popover = doc.createElement("div");
-      popover.className = "acp-dropdown-item-desc-popover";
-      doc.body.appendChild(popover);
-    }
-    this.cachedDescPopoverEl = popover;
-    return popover;
-  }
-
   /** Hide the floating item description popover if visible. */
   private hideItemDescPopover(): void {
-    const popover = this.getItemDescPopover();
-    popover.classList.remove("visible");
-    popover.style.display = "none";
-  }
-
-  /**
-   * Determine a single unified direction (left, right, above, below) for all
-   * item description popovers within this open dropdown menu based on available space.
-   */
-  private getPreferredDescDirection(
-    popoverRect: DOMRect,
-    win: Window
-  ): "left" | "right" | "above" | "below" | "none" {
-    const windowWidth = win.innerWidth || DEFAULT_VIEWPORT_W;
-    const windowHeight = win.innerHeight || DEFAULT_VIEWPORT_H;
-
-    const leftSpace = popoverRect.left - VIEWPORT_PADDING_PX;
-    const rightSpace = windowWidth - popoverRect.right - VIEWPORT_PADDING_PX;
-    const topSpace = popoverRect.top - VIEWPORT_PADDING_PX;
-    const bottomSpace = windowHeight - popoverRect.bottom - VIEWPORT_PADDING_PX;
-
-    // Prefer side placement if either side has sufficient space
-    if (Math.max(leftSpace, rightSpace) >= MIN_SIDE_AVAIL_PX) {
-      return rightSpace >= leftSpace ? "right" : "left";
-    }
-
-    // Fallback to top or bottom if sides are restricted
-    if (topSpace >= bottomSpace && topSpace >= 40) {
-      return "above";
-    }
-    if (bottomSpace >= 40) {
-      return "below";
-    }
-
-    return "none";
-  }
-
-  /** Compute maximum allowable width for description text wrapping. */
-  private computeDescMaxWidth(
-    dir: "left" | "right" | "above" | "below",
-    dropdownPopoverRect: DOMRect,
-    windowWidth: number
-  ): number {
-    if (dir === "right") {
-      const maxAllowedWidth = Math.max(
-        MIN_DESC_WIDTH_PX,
-        windowWidth - dropdownPopoverRect.right - VIEWPORT_PADDING_PX - 12
-      );
-      return Math.min(MAX_DESC_WIDTH_PX, maxAllowedWidth);
-    }
-    if (dir === "left") {
-      const maxAllowedWidth = Math.max(
-        MIN_DESC_WIDTH_PX,
-        dropdownPopoverRect.left - VIEWPORT_PADDING_PX - 12
-      );
-      return Math.min(MAX_DESC_WIDTH_PX, maxAllowedWidth);
-    }
-    return Math.min(MAX_DESC_WIDTH_PX, windowWidth - VIEWPORT_PADDING_PX * 2);
-  }
-
-  /** Compute un-clamped target coordinates for the description popover. */
-  private computeDescTargetPos(
-    dir: "left" | "right" | "above" | "below",
-    descWidth: number,
-    descHeight: number,
-    itemRect: DOMRect,
-    dropdownPopoverRect: DOMRect
-  ): { targetLeft: number; targetTop: number } {
-    switch (dir) {
-      case "right":
-        return {
-          targetLeft: dropdownPopoverRect.right + SIDE_GAP_PX,
-          targetTop: itemRect.top + (itemRect.height - descHeight) / 2,
-        };
-      case "left":
-        return {
-          targetLeft: dropdownPopoverRect.left - descWidth - SIDE_GAP_PX,
-          targetTop: itemRect.top + (itemRect.height - descHeight) / 2,
-        };
-      case "above":
-        return {
-          targetLeft:
-            dropdownPopoverRect.left +
-            (dropdownPopoverRect.width - descWidth) / 2,
-          targetTop: dropdownPopoverRect.top - descHeight - SIDE_GAP_PX,
-        };
-      case "below":
-        return {
-          targetLeft:
-            dropdownPopoverRect.left +
-            (dropdownPopoverRect.width - descWidth) / 2,
-          targetTop: dropdownPopoverRect.bottom + SIDE_GAP_PX,
-        };
-    }
+    hideItemDescPopover(this.element.ownerDocument);
   }
 
   /**
@@ -334,81 +220,21 @@ export class Dropdown {
    * Uses zero delay (0ms) on hover and guarantees no overlap with the dropdown.
    */
   private showItemDescPopover(itemEl: HTMLElement, description: string): void {
-    const trimmed = description ? description.trim() : "";
-    if (!trimmed || !this.isOpen) {
+    if (!this.openState) {
       this.hideItemDescPopover();
       return;
     }
 
-    const popoverEl = this.getItemDescPopover();
-    popoverEl.textContent = trimmed;
-
-    const win = this.element.ownerDocument.defaultView || window;
-    const windowWidth = win.innerWidth || DEFAULT_VIEWPORT_W;
-    const windowHeight = win.innerHeight || DEFAULT_VIEWPORT_H;
-
-    const dropdownPopoverRect = this.popover.getBoundingClientRect();
-    const dir = this.getPreferredDescDirection(dropdownPopoverRect, win);
-
-    if (dir === "none") {
-      this.hideItemDescPopover();
-      return;
-    }
-
-    // Set max-width dynamically so text wraps aggressively without overlapping the dropdown menu
-    const maxWidthPx = this.computeDescMaxWidth(
-      dir,
-      dropdownPopoverRect,
-      windowWidth
+    const anchorRect = this.popover.getBoundingClientRect();
+    // The dropdown popover itself is the only obstacle: the description must
+    // never cover the menu the user is browsing.
+    getItemDescPopover(this.element.ownerDocument).show(
+      itemEl,
+      description,
+      anchorRect,
+      [anchorRect],
+      ["right", "left", "above", "below"]
     );
-    popoverEl.style.maxWidth = `${maxWidthPx}px`;
-
-    // Position off-screen to measure actual rendered height and width after text wrapping
-    popoverEl.style.display = "block";
-    popoverEl.style.left = `${OFFSCREEN_MEASURE_POS_PX}px`;
-    popoverEl.style.top = `${OFFSCREEN_MEASURE_POS_PX}px`;
-
-    const descRect = popoverEl.getBoundingClientRect();
-    const itemRect = itemEl.getBoundingClientRect();
-
-    const descWidth = descRect.width;
-    const descHeight = descRect.height;
-
-    const { targetLeft: rawLeft, targetTop: rawTop } =
-      this.computeDescTargetPos(
-        dir,
-        descWidth,
-        descHeight,
-        itemRect,
-        dropdownPopoverRect
-      );
-
-    // Keep popover within window bounds
-    let targetLeft = Math.max(
-      VIEWPORT_PADDING_PX,
-      Math.min(rawLeft, windowWidth - descWidth - VIEWPORT_PADDING_PX)
-    );
-    let targetTop = Math.max(
-      VIEWPORT_PADDING_PX,
-      Math.min(rawTop, windowHeight - descHeight - VIEWPORT_PADDING_PX)
-    );
-
-    // Strict non-overlapping boundary safety check
-    if (
-      dir === "right" &&
-      targetLeft < dropdownPopoverRect.right + NON_OVERLAP_BUFFER_PX
-    ) {
-      targetLeft = dropdownPopoverRect.right + NON_OVERLAP_BUFFER_PX;
-    } else if (
-      dir === "left" &&
-      targetLeft + descWidth > dropdownPopoverRect.left - NON_OVERLAP_BUFFER_PX
-    ) {
-      targetLeft = dropdownPopoverRect.left - descWidth - NON_OVERLAP_BUFFER_PX;
-    }
-
-    popoverEl.style.left = `${targetLeft}px`;
-    popoverEl.style.top = `${targetTop}px`;
-    popoverEl.classList.add("visible");
   }
 
   /**

@@ -880,6 +880,36 @@ export interface DropdownOption {
 }
 
 // ---------------------------------------------------------------------------
+// Session toolbar attributes
+// ---------------------------------------------------------------------------
+
+/** Which kind of session attribute a toolbar entry represents. */
+export type SessionAttributeKind = "mode" | "model" | "config";
+
+/**
+ * Read-only projection of one session attribute, shared by the toolbar pills
+ * (inline dropdowns) and the "Session Settings" cascading menu so both always
+ * render the same order, labels, icons and selection state.
+ */
+export interface SessionAttributeDescriptor {
+  /** Unique key: `"mode"`, `"model"` or `config:${configId}`. */
+  key: string;
+  kind: SessionAttributeKind;
+  /** Original config id (only set when `kind === "config"`). */
+  configId?: string;
+  /** Level-1 menu title, e.g. "Mode", "Model", "Thought Level". */
+  label: string;
+  /** Leading Codicon class, e.g. `"codicon-sparkle"`. */
+  iconClass?: string;
+  /** Display text of the current selection, e.g. "Full Access". */
+  currentLabel: string;
+  /** Id / value of the current selection. */
+  currentValue: string;
+  /** Options, including group headers, dividers and star state. */
+  options: DropdownOption[];
+}
+
+// ---------------------------------------------------------------------------
 // Webview DOM element handles
 // ---------------------------------------------------------------------------
 
@@ -897,6 +927,16 @@ export interface SessionToolbarElements {
   modelDropdown: HTMLElement;
   configOptionsContainer: HTMLElement;
   contextUsageRing: HTMLDivElement;
+  /**
+   * Layout handles. Optional because older test fixtures build a minimal
+   * toolbar without the single-line strip; the component falls back to an
+   * independent `getElementById` lookup per field.
+   */
+  optionsBar?: HTMLElement | null;
+  leftOptions?: HTMLElement | null;
+  rightOptions?: HTMLElement | null;
+  attachImageBtn?: HTMLElement | null;
+  sessionSettingsDropdown?: HTMLElement | null;
 }
 
 /** DOM handles owned by the input panel component. */

@@ -274,6 +274,42 @@ suite("ChatViewProvider", () => {
     });
   });
 
+  suite("Toolbar markup", () => {
+    test("ships the overflow settings entry and keeps the usage ring on the right", () => {
+      const provider = ChatViewProvider.createForTest(
+        mockExtensionUri,
+        acpClient as any,
+        memento as any
+      );
+      const html = (provider as any).getHtmlContent({
+        asWebviewUri: (uri: vscode.Uri) => uri,
+        cspSource: "vscode-resource:",
+      });
+
+      assert.ok(html.includes('id="session-settings-dropdown"'));
+      assert.ok(html.includes('id="session-settings-btn"'));
+      assert.ok(html.includes("codicon-settings"));
+
+      const rightIndex = html.indexOf('id="right-options"');
+      const ringIndex = html.indexOf('id="context-usage-ring"');
+      const sendIndex = html.indexOf('id="send"');
+      const leftIndex = html.indexOf('id="left-options"');
+      const entryIndex = html.indexOf('id="session-settings-dropdown"');
+      assert.ok(leftIndex >= 0 && rightIndex > leftIndex);
+      // The toolbar looks the entry up inside #left-options and takes its
+      // first <button>, so the host markup must keep that shape.
+      assert.ok(
+        entryIndex > leftIndex && entryIndex < rightIndex,
+        "the settings entry belongs to the scrollable left group"
+      );
+      assert.ok(html.includes('aria-haspopup="menu"'));
+      assert.ok(
+        ringIndex > rightIndex && ringIndex < sendIndex,
+        "the context ring belongs to the fixed right-hand group"
+      );
+    });
+  });
+
   suite("Mode/Model Persistence with Validation", () => {
     test("should validate and restore saved mode against available modes", async () => {
       await memento.update("vscode-acp-chat.agentPreferences.v1", {

@@ -1776,6 +1776,8 @@ body.vscode-high-contrast-light .message.user {
   display: flex;
   align-items: center;
   justify-content: space-between;
+  gap: 4px;
+  flex-wrap: nowrap;
   border-top: 1px solid var(--vscode-input-border, rgba(128, 128, 128, 0.1));
   margin-top: 1px;
 }
@@ -1784,7 +1786,7 @@ body.vscode-high-contrast-light .message.user {
   display: flex;
   align-items: center;
   gap: 4px;
-  flex-wrap: wrap;
+  flex-wrap: nowrap;
   flex: 1;
   min-width: 0;
 }
@@ -1792,6 +1794,11 @@ body.vscode-high-contrast-light .message.user {
 #right-options {
   display: flex;
   align-items: center;
+  gap: 4px;
+  flex-shrink: 0;
+}
+
+#attach-image {
   flex-shrink: 0;
 }
 
@@ -1812,12 +1819,32 @@ body.vscode-high-contrast-light .message.user {
   border-radius: 4px;
   height: 24px;
   max-width: 320px; /* cap width so long labels ellipsize */
+  min-width: 0;
   flex: 0 1 auto; /* shrink if needed, don't grow */
+  box-sizing: border-box;
   background: var(--vscode-dropdown-background, rgba(255, 255, 255, 0.03));
   border: 1px solid transparent;
   transition:
     background 0.1s,
     border-color 0.1s;
+}
+
+/* Collapsed by the single-line overflow layout. Nodes are kept in the DOM so
+ * they can be restored without rebuilding their option lists. */
+.is-overflow-hidden {
+  display: none !important;
+}
+
+/* Temporary measuring state: hidden pills are forced back into the flow and
+ * flex shrinking is disabled so intrinsic widths can be read in one pass. */
+#left-options.toolbar-measuring .custom-dropdown {
+  flex: 0 0 auto !important;
+  max-width: 320px !important;
+  min-width: 0 !important;
+}
+
+#left-options.toolbar-measuring .custom-dropdown.is-overflow-hidden {
+  display: flex !important;
 }
 
 .custom-dropdown:hover {
@@ -1836,6 +1863,7 @@ body.vscode-high-contrast-light .message.user {
   height: 100%;
   padding: 0 4px;
   overflow: hidden;
+  box-sizing: border-box;
 }
 
 .selected-label {
@@ -1844,6 +1872,7 @@ body.vscode-high-contrast-light .message.user {
   white-space: nowrap;
   font-weight: 500;
   flex: 1;
+  min-width: 0;
   line-height: 1.2;
 }
 
@@ -1940,6 +1969,192 @@ body.vscode-high-contrast-light .message.user {
   opacity: 1;
 }
 
+/* Session Settings (overflow) entry + cascading menu */
+.session-settings-dropdown {
+  display: none;
+  align-items: center;
+  flex-shrink: 0;
+}
+
+.session-settings-trigger {
+  flex-shrink: 0;
+}
+
+.session-settings-dropdown.open .session-settings-trigger {
+  background: var(
+    --vscode-toolbar-activeBackground,
+    rgba(128, 128, 128, 0.25)
+  ) !important;
+  color: var(--vscode-foreground);
+}
+
+.session-settings-popover {
+  box-sizing: border-box;
+  position: fixed;
+  background: var(--vscode-menu-background, var(--vscode-dropdown-background));
+  border: 1px solid var(--vscode-menu-border, var(--vscode-dropdown-border));
+  border-radius: 6px;
+  box-shadow:
+    0 8px 24px rgba(0, 0, 0, 0.28),
+    0 2px 8px rgba(0, 0, 0, 0.16);
+  padding: 4px 0;
+  display: none;
+  flex-direction: column;
+  overflow-y: auto;
+  overflow-x: hidden;
+  color: var(--vscode-menu-foreground, var(--vscode-dropdown-foreground));
+}
+
+.session-settings-popover.visible {
+  display: flex;
+}
+
+.session-settings-menu {
+  z-index: 1000;
+  min-width: 180px;
+  max-width: min(260px, calc(100vw - 16px));
+}
+
+.session-settings-submenu {
+  z-index: 1010;
+  min-width: 150px;
+  max-width: min(280px, calc(100vw - 16px));
+}
+
+.session-settings-menu-header {
+  padding: 6px 12px 4px;
+  font-size: 10px;
+  font-weight: bold;
+  text-transform: uppercase;
+  color: var(--vscode-descriptionForeground);
+  opacity: 0.85;
+  user-select: none;
+}
+
+.session-settings-item {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 6px 10px;
+  margin: 1px 4px;
+  border-radius: 4px;
+  cursor: pointer;
+  border: 1px solid transparent;
+}
+
+.session-settings-item:hover,
+.session-settings-item.active {
+  background: var(
+    --vscode-menu-selectionBackground,
+    var(--vscode-list-hoverBackground)
+  );
+  color: var(
+    --vscode-menu-selectionForeground,
+    var(--vscode-list-hoverForeground)
+  );
+}
+
+.session-settings-item:focus-visible,
+.session-settings-submenu .dropdown-item:focus-visible {
+  outline: 1px solid var(--vscode-focusBorder);
+  outline-offset: -1px;
+}
+
+.session-settings-item.active {
+  border-color: var(--vscode-focusBorder);
+}
+
+.session-settings-item-icon {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 16px;
+  height: 16px;
+  flex-shrink: 0;
+  opacity: 0.85;
+  font-size: 14px;
+}
+
+.session-settings-item-text {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.session-settings-item-title {
+  font-size: 12px;
+  font-weight: 500;
+  line-height: 1.25;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.session-settings-item-value {
+  font-size: 11px;
+  color: var(--vscode-descriptionForeground);
+  line-height: 1.25;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.session-settings-item:hover .session-settings-item-value,
+.session-settings-item.active .session-settings-item-value {
+  color: inherit;
+  opacity: 0.8;
+}
+
+.session-settings-item-chevron {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 14px;
+  height: 14px;
+  flex-shrink: 0;
+  opacity: 0.6;
+  font-size: 12px;
+}
+
+.session-settings-back {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  width: 100%;
+  padding: 8px 12px;
+  margin: 0;
+  border: none;
+  border-bottom: 1px solid
+    var(--vscode-menu-separatorBackground, var(--vscode-dropdown-border));
+  background: transparent;
+  color: inherit;
+  font-size: 12px;
+  font-weight: 500;
+  text-align: left;
+  cursor: pointer;
+}
+
+.session-settings-back:hover {
+  background: var(
+    --vscode-menu-selectionBackground,
+    var(--vscode-list-hoverBackground)
+  );
+}
+
+.session-settings-submenu .dropdown-item-label {
+  display: block;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.session-settings-submenu .dropdown-item-star {
+  flex-shrink: 0;
+}
+
 /* Context Usage Ring */
 .context-usage {
   display: inline-flex;
@@ -1947,6 +2162,7 @@ body.vscode-high-contrast-light .message.user {
   justify-content: center;
   width: 24px;
   height: 24px;
+  flex-shrink: 0;
   border-radius: 4px;
   vertical-align: middle;
 }

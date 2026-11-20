@@ -5002,6 +5002,71 @@ suite("Webview", () => {
       });
     });
 
+    suite("single-line toolbar compatibility", () => {
+      test("creates the overflow settings entry right after the config container", () => {
+        establishSession(controller);
+        const entry = document.getElementById("session-settings-dropdown");
+        assert.ok(entry, "legacy fixtures get the entry injected");
+        assert.strictEqual(
+          elements.configOptionsContainer.nextElementSibling,
+          entry
+        );
+        assert.ok(document.getElementById("session-settings-btn"));
+        // No layout metrics in JSDOM: the entry stays hidden.
+        assert.strictEqual(entry!.style.display, "none");
+      });
+
+      test("orders attributes and folds nothing without layout metrics", () => {
+        establishSession(controller);
+        controller.handleMessage({
+          type: "sessionMetadata",
+          sessionId: "session-1",
+          agentId: "test-agent",
+          modes: {
+            availableModes: [{ id: "ask", name: "Ask" }],
+            currentModeId: "ask",
+          },
+          models: {
+            availableModels: [{ modelId: "m1", name: "Model 1" }],
+            currentModelId: "m1",
+          },
+          genericConfigOptions: [
+            {
+              id: "custom_env",
+              name: "Environment",
+              category: null,
+              options: [{ value: "local", name: "Local" }],
+              currentValue: "local",
+            },
+            {
+              id: "thought_level",
+              name: "Thought Level",
+              category: "thought_level",
+              options: [{ value: "high", name: "High" }],
+              currentValue: "high",
+            },
+          ],
+        });
+
+        const ids = Array.from(
+          elements.configOptionsContainer.querySelectorAll("[data-config-id]")
+        ).map((element) => element.getAttribute("data-config-id"));
+        assert.deepStrictEqual(ids, ["thought_level", "custom_env"]);
+        assert.strictEqual(
+          document.querySelectorAll(".is-overflow-hidden").length,
+          0
+        );
+        assert.strictEqual(
+          elements.modeDropdown.querySelector(".selected-label")?.textContent,
+          "Ask"
+        );
+        assert.strictEqual(
+          elements.modelDropdown.querySelector(".selected-label")?.textContent,
+          "Model 1"
+        );
+      });
+    });
+
     suite("interleaved message streams (messageId)", () => {
       test("new messageId creates a second assistant message without mixing text", () => {
         establishSession(controller);

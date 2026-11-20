@@ -3664,14 +3664,31 @@ export class ChatViewProvider
           <div class="dropdown-popover"></div>
         </div>
         <div id="config-options-container" class="config-options-container"></div>
+        <div
+          id="session-settings-dropdown"
+          class="session-settings-dropdown"
+          style="display: none;"
+        >
+          <button
+            id="session-settings-btn"
+            type="button"
+            class="icon-button session-settings-trigger"
+            aria-label="Session settings"
+            acp-title="Session settings"
+            aria-haspopup="menu"
+            aria-expanded="false"
+          >
+            <span class="dropdown-icon codicon codicon-settings"></span>
+          </button>
+        </div>
+      </div>
+      <div id="right-options">
         <div id="context-usage-ring" class="context-usage" hidden aria-label="Context usage">
           <svg viewBox="0 0 18 18" width="18" height="18" role="img">
             <circle class="context-usage__bg" cx="9" cy="9" r="7"></circle>
             <circle class="context-usage__fg" cx="9" cy="9" r="7" transform="rotate(-90 9 9)"></circle>
           </svg>
         </div>
-      </div>
-      <div id="right-options">
         <button id="send" class="icon-button" aria-label="Send message" acp-title="Send (Enter)" disabled>
           <span class="dropdown-icon codicon codicon-send"></span>
         </button>

@@ -95,6 +95,7 @@ export class TooltipManager {
           target.classList.contains("open") ||
           target.closest(".open") ||
           target.closest(".dropdown-popover") ||
+          target.closest(".session-settings-popover") ||
           target.closest(".acp-dropdown-item-desc-popover")
         ) {
           return;
@@ -114,7 +115,8 @@ export class TooltipManager {
               target !== currentTarget ||
               target.classList.contains("open") ||
               !target.hasAttribute("acp-title") ||
-              target.closest(".open")
+              target.closest(".open") ||
+              target.closest(".session-settings-popover")
             ) {
               return;
             }
