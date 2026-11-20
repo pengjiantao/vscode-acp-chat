@@ -30,6 +30,13 @@ interface ManagedTerminal {
   forceKillTimer: NodeJS.Timeout | null;
   exitPromise: Promise<void>;
   exitResolve: () => void;
+  /**
+   * Set once a kill was requested. Lets `exit` alone complete the terminal:
+   * after a kill the surviving descendants of a Windows shell keep the
+   * inherited stdio handles open, so `close` can lag by the command's natural
+   * lifetime.
+   */
+  killRequested: boolean;
 }
 
 export class TerminalHandler {
@@ -62,6 +69,7 @@ export class TerminalHandler {
       forceKillTimer: null,
       exitPromise,
       exitResolve,
+      killRequested: false,
     };
 
     const workspaceCwd = vscode.workspace.workspaceFolders?.[0]?.uri.fsPath;
@@ -99,20 +107,24 @@ export class TerminalHandler {
       this.appendTerminalOutput(managedTerminal, data.toString());
     });
 
+    proc.on("exit", (code: number | null, signal: string | null) => {
+      // After a kill, completion must not wait for orphaned descendants. On
+      // Windows the shell wrapper can die while a grandchild that inherited its
+      // stdio keeps running (`taskkill /t` is best effort), so `close` may not
+      // fire until that command finishes on its own — hanging
+      // `terminal/wait_for_exit` long past the kill.
+      if (managedTerminal.killRequested) {
+        this.markExited(managedTerminal, code, signal);
+      }
+    });
+
     proc.on("close", (code: number | null, signal: string | null) => {
-      managedTerminal.hasExited = true;
-      managedTerminal.exitCode = code;
-      managedTerminal.signal = signal;
-      this.clearForceKillTimer(managedTerminal);
-      managedTerminal.exitResolve();
+      this.markExited(managedTerminal, code, signal);
     });
 
     proc.on("error", (err: Error) => {
       this.appendTerminalOutput(managedTerminal, `Error: ${err.message}\n`);
-      managedTerminal.hasExited = true;
-      managedTerminal.exitCode = 1;
-      this.clearForceKillTimer(managedTerminal);
-      managedTerminal.exitResolve();
+      this.markExited(managedTerminal, 1, null);
     });
 
     this.terminals.set(terminalId, managedTerminal);
@@ -218,6 +230,22 @@ export class TerminalHandler {
     return {};
   }
 
+  /** Record a terminal's exit exactly once and wake any waiter. */
+  private markExited(
+    terminal: ManagedTerminal,
+    code: number | null,
+    signal: string | null
+  ): void {
+    if (terminal.hasExited) {
+      return;
+    }
+    terminal.hasExited = true;
+    terminal.exitCode = code;
+    terminal.signal = signal;
+    this.clearForceKillTimer(terminal);
+    terminal.exitResolve();
+  }
+
   /**
    * Kill the terminal process and remove it from tracking. Safe to call with an
    * unknown terminalId (returns an empty response).
@@ -263,6 +291,20 @@ export class TerminalHandler {
    */
   private killTerminalProcess(terminal: ManagedTerminal): void {
     if (terminal.hasExited || !terminal.proc?.pid) {
+      return;
+    }
+
+    terminal.killRequested = true;
+
+    // The shell may already be gone while `close` is still pending on stdio
+    // inherited by a surviving descendant; the `exit` listener has already run
+    // (before the flag was set), so complete the terminal here.
+    if (terminal.proc.exitCode !== null || terminal.proc.signalCode !== null) {
+      this.markExited(
+        terminal,
+        terminal.proc.exitCode,
+        terminal.proc.signalCode
+      );
       return;
     }
 

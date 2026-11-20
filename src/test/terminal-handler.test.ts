@@ -43,6 +43,31 @@ function isProcessAlive(pid: number): boolean {
   }
 }
 
+/**
+ * Summarize a terminal that did not exit after a kill: `exitStatus: null`
+ * means the `close` event never fired, and a tail that keeps printing shows the
+ * command itself survived instead of the pipe merely closing late.
+ */
+async function describeStuckTerminal(
+  handler: TerminalHandler,
+  terminalId: string
+): Promise<string> {
+  try {
+    const state = await handler.handleTerminalOutput({
+      sessionId: SID,
+      terminalId,
+    });
+    const tail = JSON.stringify(state.output.slice(-80));
+    const status =
+      state.exitStatus === null
+        ? "no exit status yet"
+        : `exit status ${JSON.stringify(state.exitStatus)}`;
+    return `${status}, ${Buffer.byteLength(state.output)} output bytes, tail=${tail}`;
+  } catch (error) {
+    return `terminal output unavailable: ${String(error)}`;
+  }
+}
+
 const SID = "test-session";
 
 // `sleep` only exists on POSIX (on Windows it is just a PowerShell alias), so
@@ -315,13 +340,24 @@ suite("TerminalHandler", () => {
       });
       await delay(50);
       await handler.handleKillTerminalCommand({ sessionId: SID, terminalId });
-      // Fail with a readable message instead of the 20s suite timeout when the
-      // kill did not take effect.
+
+      // The kill path shells out to `taskkill` (win32) or signals the process
+      // group (POSIX), and the escalation timer fires SIGKILL after 1s, so the
+      // terminal normally reports exit in well under a second. `taskkill` can
+      // fail under load ("Quota violation" / "Call cancelled"); the handler then
+      // falls back to killing the shell, and still reports exit on the shell's
+      // `exit` event instead of waiting for orphaned descendants to release
+      // stdio. Keep a wide budget for CI hosts and report diagnostics when the
+      // shell itself refuses to die.
+      const budgetMs = 12000;
       const result = await Promise.race([
         handler.handleWaitForTerminalExit({ sessionId: SID, terminalId }),
-        delay(5000).then(() => {
+        delay(budgetMs).then(async () => {
           throw new Error(
-            "terminal did not exit within 5s of the kill request"
+            `terminal did not exit within ${budgetMs}ms of the kill request (${await describeStuckTerminal(
+              handler,
+              terminalId
+            )})`
           );
         }),
       ]);
