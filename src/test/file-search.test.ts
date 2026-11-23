@@ -1,5 +1,8 @@
 import * as vscode from "vscode";
 import * as assert from "assert";
+import * as fs from "node:fs/promises";
+import * as os from "node:os";
+import * as path from "node:path";
 import { searchWorkspaceFiles, type SearchResult } from "../utils/file-search";
 
 suite("File Search Utility Test Suite", () => {
@@ -162,6 +165,188 @@ suite("File Search Utility Test Suite", () => {
       0,
       "即使 includeHidden: true，也不应该包含 .gitignore 中排除的 .vscode-test"
     );
+  });
+
+  suite("工作区 .gitignore 规则", () => {
+    let tempDir: string;
+    let originalWorkspaceFolders: PropertyDescriptor | undefined;
+
+    setup(async () => {
+      originalWorkspaceFolders = Object.getOwnPropertyDescriptor(
+        vscode.workspace,
+        "workspaceFolders"
+      );
+      tempDir = await fs.mkdtemp(path.join(os.tmpdir(), "acp-file-search-"));
+    });
+
+    teardown(async () => {
+      if (originalWorkspaceFolders) {
+        Object.defineProperty(
+          vscode.workspace,
+          "workspaceFolders",
+          originalWorkspaceFolders
+        );
+      } else {
+        Reflect.deleteProperty(vscode.workspace, "workspaceFolders");
+      }
+      await fs.rm(tempDir, { recursive: true, force: true });
+    });
+
+    async function createWorkspace(
+      name: string,
+      files: Record<string, string>
+    ): Promise<vscode.WorkspaceFolder> {
+      const root = path.join(tempDir, name);
+      for (const [relativePath, content] of Object.entries(files)) {
+        const file = path.join(root, relativePath);
+        await fs.mkdir(path.dirname(file), { recursive: true });
+        await fs.writeFile(file, content);
+      }
+      return { uri: vscode.Uri.file(root), name, index: 0 };
+    }
+
+    function setWorkspaceFolders(...folders: vscode.WorkspaceFolder[]) {
+      Object.defineProperty(vscode.workspace, "workspaceFolders", {
+        value: folders.map((folder, index) => ({ ...folder, index })),
+        configurable: true,
+      });
+    }
+
+    test(".venv* 应该排除虚拟环境目录及其子目录和文件", async () => {
+      const root = await createWorkspace("project", {
+        ".gitignore": "# Python related\n.venv*\n",
+        ".venv/lib/example.py": "",
+        "nested/.venv-dev/lib/example.py": "",
+        "nested/.vscode/settings.json": "{}",
+        "nested/example.py": "",
+      });
+      setWorkspaceFolders(root);
+
+      const options = { includeHidden: true };
+      const results = await searchWorkspaceFiles("", options);
+      assert.deepStrictEqual(results.map((result) => result.path).sort(), [
+        ".gitignore",
+        "nested",
+        "nested/.vscode",
+        "nested/.vscode/settings.json",
+        "nested/example.py",
+      ]);
+      const fileResults = await searchWorkspaceFiles("example.py", options);
+      assert.deepStrictEqual(
+        fileResults.map((result) => result.path),
+        ["nested/example.py"]
+      );
+    });
+
+    test("应该匹配文件路径、根目录限定和否定规则", async () => {
+      const root = await createWorkspace("project", {
+        ".gitignore": "configs/config.yaml\n/skills/\n*.log\n!keep.log\n",
+        "configs/config.yaml": "",
+        "nested/configs/config.yaml": "",
+        "skills/root.txt": "",
+        "nested/skills/nested.txt": "",
+        "botpy.log": "",
+        "keep.log": "",
+      });
+      setWorkspaceFolders(root);
+
+      const results = await searchWorkspaceFiles("", { includeHidden: true });
+      assert.deepStrictEqual(results.map((result) => result.path).sort(), [
+        ".gitignore",
+        "configs",
+        "keep.log",
+        "nested",
+        "nested/configs",
+        "nested/configs/config.yaml",
+        "nested/skills",
+        "nested/skills/nested.txt",
+      ]);
+    });
+
+    test("应该按根目录应用规则并保留同相对路径的文件", async () => {
+      const first = await createWorkspace("first", {
+        ".venv-first/main.py": "",
+        "node_modules/example/index.js": "",
+        "README.md": "first",
+      });
+      const second = await createWorkspace("second", {
+        ".gitignore": ".venv*\n",
+        ".venv-second/main.py": "",
+        "README.md": "second",
+      });
+      setWorkspaceFolders(first, second);
+
+      const results = await searchWorkspaceFiles("", { includeHidden: true });
+      assert.deepStrictEqual(results.map((result) => result.path).sort(), [
+        ".gitignore",
+        ".venv-first",
+        ".venv-first/main.py",
+        "README.md",
+        "README.md",
+      ]);
+      assert.deepStrictEqual(
+        results
+          .filter((result) => result.path === "README.md")
+          .map((result) => result.fsPath),
+        [
+          vscode.Uri.joinPath(first.uri, "README.md").fsPath,
+          vscode.Uri.joinPath(second.uri, "README.md").fsPath,
+        ]
+      );
+    });
+
+    test("显式 excludeFolders 应该替换默认排除项和 .gitignore", async () => {
+      const root = await createWorkspace("project", {
+        ".gitignore": "*.log\n",
+        "botpy.log": "",
+        "node_modules/example.js": "",
+        "custom/example.js": "",
+      });
+      setWorkspaceFolders(root);
+
+      const results = await searchWorkspaceFiles("", {
+        excludeFolders: ["custom"],
+      });
+      assert.deepStrictEqual(results.map((result) => result.path).sort(), [
+        "botpy.log",
+        "node_modules",
+        "node_modules/example.js",
+      ]);
+    });
+
+    test("默认排除的目录应该优先于 .gitignore 否定规则", async () => {
+      const root = await createWorkspace("project", {
+        ".gitignore": "!build/kept.js\n",
+        "build/kept.js": "",
+        "src/kept.js": "",
+      });
+      setWorkspaceFolders(root);
+
+      const results = await searchWorkspaceFiles("kept.js");
+      assert.deepStrictEqual(
+        results.map((result) => result.path),
+        ["src/kept.js"]
+      );
+    });
+
+    test("应该按宿主平台匹配忽略规则的大小写", async () => {
+      const root = await createWorkspace("project", {
+        ".gitignore": "Artifacts/\n",
+        "artifacts/example.py": "",
+        "src/example.py": "",
+      });
+      setWorkspaceFolders(root);
+
+      const results = await searchWorkspaceFiles("example.py");
+      const caseInsensitive =
+        process.platform === "win32" || process.platform === "darwin";
+      assert.deepStrictEqual(
+        results.map((result) => result.path).sort(),
+        caseInsensitive
+          ? ["src/example.py"]
+          : ["artifacts/example.py", "src/example.py"]
+      );
+    });
   });
 
   test("应该排除 node_modules 即使 .gitignore 不存在", async () => {
