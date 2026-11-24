@@ -96,7 +96,7 @@ class TestACPClient implements MockACPClient {
   setOnStateChange(): () => void {
     return () => {};
   }
-  setOnSessionUpdate(): () => void {
+  setOnSessionUpdate(_callback?: (notification: unknown) => void): () => void {
     return () => {};
   }
   setOnStderr(): () => void {
@@ -194,6 +194,7 @@ function getAgentPrefs(
       modeId?: string;
       modelId?: string;
       starredModels: string[];
+      configOptionValues?: Record<string, string>;
       modelConfigOptionValues?: Record<string, Record<string, string>>;
     }
   | undefined {
@@ -2385,16 +2386,23 @@ suite("ChatViewProvider", () => {
 
     test("should save thought_level per model when config option changes", async () => {
       class ACPClientWithThought extends TestACPClient {
+        private currentModelId = "model-a";
+
         getSessionMetadata(_sessionId: string) {
           return {
             modes: null,
             models: {
               availableModels: [{ modelId: "model-a", name: "Model A" }],
-              currentModelId: "model-a",
+              currentModelId: this.currentModelId,
             },
             genericConfigOptions: defaultGenericConfigOptions,
             commands: null,
           };
+        }
+
+        async setModel(modelId: string): Promise<void> {
+          await super.setModel(modelId);
+          this.currentModelId = modelId;
         }
       }
 
@@ -2430,6 +2438,7 @@ suite("ChatViewProvider", () => {
     test("should auto-switch thought_level when model changes", async () => {
       class ACPClientWithThought extends TestACPClient {
         private currentThoughtLevel = "medium";
+        private currentModelId = "model-a";
 
         getSessionMetadata(_sessionId: string) {
           return {
@@ -2439,7 +2448,7 @@ suite("ChatViewProvider", () => {
                 { modelId: "model-a", name: "Model A" },
                 { modelId: "model-b", name: "Model B" },
               ],
-              currentModelId: "model-a",
+              currentModelId: this.currentModelId,
             },
             genericConfigOptions: [
               {
@@ -2464,6 +2473,11 @@ suite("ChatViewProvider", () => {
           if (configId === "thought_level") {
             this.currentThoughtLevel = value;
           }
+        }
+
+        async setModel(modelId: string): Promise<void> {
+          await super.setModel(modelId);
+          this.currentModelId = modelId;
         }
       }
 
@@ -2517,6 +2531,8 @@ suite("ChatViewProvider", () => {
 
     test("should not switch thought_level if no preference saved for target model", async () => {
       class ACPClientWithThought extends TestACPClient {
+        private currentModelId = "model-a";
+
         getSessionMetadata(_sessionId: string) {
           return {
             modes: null,
@@ -2525,11 +2541,16 @@ suite("ChatViewProvider", () => {
                 { modelId: "model-a", name: "Model A" },
                 { modelId: "model-b", name: "Model B" },
               ],
-              currentModelId: "model-a",
+              currentModelId: this.currentModelId,
             },
             genericConfigOptions: defaultGenericConfigOptions,
             commands: null,
           };
+        }
+
+        async setModel(modelId: string): Promise<void> {
+          await super.setModel(modelId);
+          this.currentModelId = modelId;
         }
       }
 
@@ -2566,6 +2587,8 @@ suite("ChatViewProvider", () => {
 
     test("should validate saved thought_level against available options", async () => {
       class ACPClientWithLimitedOptions extends TestACPClient {
+        private currentModelId = "model-a";
+
         getSessionMetadata(_sessionId: string) {
           return {
             modes: null,
@@ -2574,7 +2597,7 @@ suite("ChatViewProvider", () => {
                 { modelId: "model-a", name: "Model A" },
                 { modelId: "model-b", name: "Model B" },
               ],
-              currentModelId: "model-a",
+              currentModelId: this.currentModelId,
             },
             genericConfigOptions: [
               {
@@ -2590,6 +2613,11 @@ suite("ChatViewProvider", () => {
             ],
             commands: null,
           };
+        }
+
+        async setModel(modelId: string): Promise<void> {
+          await super.setModel(modelId);
+          this.currentModelId = modelId;
         }
       }
 
@@ -2637,12 +2665,14 @@ suite("ChatViewProvider", () => {
       });
 
       class ACPClientWithThought extends TestACPClient {
+        private currentModelId = "model-a";
+
         getSessionMetadata(_sessionId: string) {
           return {
             modes: null,
             models: {
               availableModels: [{ modelId: "model-a", name: "Model A" }],
-              currentModelId: "model-a",
+              currentModelId: this.currentModelId,
             },
             genericConfigOptions: [
               {
@@ -2661,6 +2691,11 @@ suite("ChatViewProvider", () => {
             commands: null,
           };
         }
+
+        async setModel(modelId: string): Promise<void> {
+          await super.setModel(modelId);
+          this.currentModelId = modelId;
+        }
       }
 
       const client = new ACPClientWithThought();
@@ -2675,23 +2710,32 @@ suite("ChatViewProvider", () => {
         "test-session"
       );
 
-      // First restores global configOptionValues ("low"), then overrides with per-model ("high")
+      // The global "low" is legacy data with no owning model and is skipped
+      // when a model is active; only the per-model "high" is applied.
       assert.strictEqual(client.lastSetConfigOptionId, "thought_level");
       assert.strictEqual(client.lastSetConfigOptionValue, "high");
+      assert.strictEqual(client.getSetConfigOptionCallCount(), 1);
     });
 
     test("should isolate per-model thought_level preferences across agents", async () => {
       class ACPClientWithThought extends TestACPClient {
+        private currentModelId = "model-a";
+
         getSessionMetadata(_sessionId: string) {
           return {
             modes: null,
             models: {
               availableModels: [{ modelId: "model-a", name: "Model A" }],
-              currentModelId: "model-a",
+              currentModelId: this.currentModelId,
             },
             genericConfigOptions: defaultGenericConfigOptions,
             commands: null,
           };
+        }
+
+        async setModel(modelId: string): Promise<void> {
+          await super.setModel(modelId);
+          this.currentModelId = modelId;
         }
       }
 
@@ -2773,6 +2817,956 @@ suite("ChatViewProvider", () => {
       const pref = getAgentPrefs(memento, "test-agent");
       assert.strictEqual(pref?.modelId, undefined);
       assert.strictEqual(pref?.modelConfigOptionValues, undefined);
+    });
+  });
+
+  suite("Per-Model model_config Preferences", () => {
+    const modelScopedOptions = () => [
+      {
+        id: "context_window",
+        name: "Context Window",
+        category: "model_config",
+        options: [
+          { value: "200k", name: "200k" },
+          { value: "1m", name: "1m" },
+        ],
+        currentValue: "200k",
+      },
+      {
+        id: "fast_mode",
+        name: "Fast Mode",
+        category: "model_config",
+        optionType: "boolean",
+        options: [
+          { value: "true", name: "On" },
+          { value: "false", name: "Off" },
+        ],
+        currentValue: "false",
+      },
+      {
+        id: "theme",
+        name: "Theme",
+        category: null,
+        options: [
+          { value: "dark", name: "Dark" },
+          { value: "light", name: "Light" },
+        ],
+        currentValue: "light",
+      },
+    ];
+
+    class ModelConfigClient extends TestACPClient {
+      constructor(private readonly modelId: string | null = "model-a") {
+        super();
+      }
+
+      getSessionMetadata(_sessionId: string) {
+        return {
+          modes: null,
+          models: this.modelId
+            ? {
+                availableModels: [{ modelId: this.modelId, name: "Model A" }],
+                currentModelId: this.modelId,
+              }
+            : null,
+          genericConfigOptions: modelScopedOptions(),
+          commands: null,
+        };
+      }
+    }
+
+    test("stores select and boolean model_config per model and clears stale global keys", async () => {
+      await memento.update("vscode-acp-chat.agentPreferences.v1", {
+        "test-agent": {
+          starredModels: [],
+          configOptionValues: { context_window: "200k", theme: "light" },
+        },
+      });
+      const before = getAgentPrefs(memento, "test-agent")!;
+
+      const client = new ModelConfigClient();
+      const provider = ChatViewProvider.createForTest(
+        mockExtensionUri,
+        client as any,
+        memento as any
+      );
+
+      await (provider as any).handleConfigOptionChange(
+        "context_window",
+        "1m",
+        "test-agent",
+        "test-session"
+      );
+      await (provider as any).handleConfigOptionChange(
+        "fast_mode",
+        "true",
+        "test-agent",
+        "test-session"
+      );
+      await (provider as any).handleConfigOptionChange(
+        "theme",
+        "dark",
+        "test-agent",
+        "test-session"
+      );
+
+      const pref = getAgentPrefs(memento, "test-agent");
+      assert.deepStrictEqual(pref?.modelConfigOptionValues?.["model-a"], {
+        context_window: "1m",
+        fast_mode: "true",
+      });
+      assert.strictEqual(pref?.configOptionValues?.context_window, undefined);
+      assert.strictEqual(pref?.configOptionValues?.fast_mode, undefined);
+      assert.strictEqual(pref?.configOptionValues?.theme, "dark");
+      // Updaters build new objects; the previously stored one must not change.
+      assert.strictEqual(before.configOptionValues?.context_window, "200k");
+    });
+
+    test("uses the session's current model when the user never switched models", async () => {
+      const client = new ModelConfigClient("model-a");
+      const provider = ChatViewProvider.createForTest(
+        mockExtensionUri,
+        client as any,
+        memento as any
+      );
+
+      await (provider as any).handleConfigOptionChange(
+        "context_window",
+        "1m",
+        "test-agent",
+        "test-session"
+      );
+
+      const pref = getAgentPrefs(memento, "test-agent");
+      assert.strictEqual(pref?.modelId, undefined);
+      assert.strictEqual(
+        pref?.modelConfigOptionValues?.["model-a"]?.["context_window"],
+        "1m"
+      );
+    });
+
+    test("stores under the tab's own model when tabs run different models", async () => {
+      class PerSessionClient extends TestACPClient {
+        private readonly currentBySession = new Map([
+          ["tab-a", "model-a"],
+          ["tab-b", "model-b"],
+        ]);
+
+        getSessionMetadata(sessionId: string) {
+          return {
+            modes: null,
+            models: {
+              availableModels: [
+                { modelId: "model-a", name: "Model A" },
+                { modelId: "model-b", name: "Model B" },
+              ],
+              currentModelId: this.currentBySession.get(sessionId) ?? "model-a",
+            },
+            genericConfigOptions: modelScopedOptions(),
+            commands: null,
+          };
+        }
+      }
+
+      const client = new PerSessionClient();
+      const provider = ChatViewProvider.createForTest(
+        mockExtensionUri,
+        client as any,
+        memento as any
+      );
+
+      await (provider as any).handleConfigOptionChange(
+        "context_window",
+        "1m",
+        "test-agent",
+        "tab-b"
+      );
+
+      const pref = getAgentPrefs(memento, "test-agent");
+      assert.strictEqual(
+        pref?.modelConfigOptionValues?.["model-b"]?.["context_window"],
+        "1m"
+      );
+      assert.strictEqual(pref?.modelConfigOptionValues?.["model-a"], undefined);
+    });
+
+    test("falls back to the global map when the agent has no models", async () => {
+      const client = new ModelConfigClient(null);
+      const provider = ChatViewProvider.createForTest(
+        mockExtensionUri,
+        client as any,
+        memento as any
+      );
+
+      await (provider as any).handleConfigOptionChange(
+        "context_window",
+        "1m",
+        "test-agent",
+        "test-session"
+      );
+
+      const pref = getAgentPrefs(memento, "test-agent");
+      assert.strictEqual(pref?.configOptionValues?.context_window, "1m");
+      assert.strictEqual(pref?.modelConfigOptionValues, undefined);
+    });
+
+    test("does not pollute the global map when models exist but currentModelId is missing", async () => {
+      class MissingCurrentModelClient extends TestACPClient {
+        getSessionMetadata(_sessionId: string) {
+          return {
+            modes: null,
+            models: {
+              availableModels: [{ modelId: "model-a", name: "Model A" }],
+              currentModelId: "",
+            },
+            genericConfigOptions: modelScopedOptions(),
+            commands: null,
+          };
+        }
+      }
+
+      const client = new MissingCurrentModelClient();
+      const provider = ChatViewProvider.createForTest(
+        mockExtensionUri,
+        client as any,
+        memento as any
+      );
+
+      await (provider as any).handleConfigOptionChange(
+        "context_window",
+        "1m",
+        "test-agent",
+        "test-session"
+      );
+
+      const pref = getAgentPrefs(memento, "test-agent");
+      assert.strictEqual(pref?.configOptionValues?.context_window, undefined);
+      assert.strictEqual(pref?.modelConfigOptionValues, undefined);
+    });
+
+    test("rolls back and skips persistence when the config RPC fails", async () => {
+      class FailingConfigClient extends TestACPClient {
+        getSessionMetadata(_sessionId: string) {
+          return {
+            modes: null,
+            models: {
+              availableModels: [{ modelId: "model-a", name: "Model A" }],
+              currentModelId: "model-a",
+            },
+            genericConfigOptions: modelScopedOptions(),
+            commands: null,
+          };
+        }
+
+        async setConfigOption(): Promise<void> {
+          throw new Error("setConfigOption failed");
+        }
+      }
+
+      const client = new FailingConfigClient();
+      const provider = ChatViewProvider.createForTest(
+        mockExtensionUri,
+        client as any,
+        memento as any
+      );
+      const metadataSends: string[] = [];
+      (provider as any).sendSessionMetadata = (
+        _agentId: string,
+        sessionId: string
+      ) => metadataSends.push(sessionId);
+
+      await (provider as any).handleConfigOptionChange(
+        "context_window",
+        "1m",
+        "test-agent",
+        "test-session"
+      );
+
+      assert.ok(metadataSends.length >= 1);
+      const pref = getAgentPrefs(memento, "test-agent");
+      assert.strictEqual(pref?.configOptionValues?.context_window, undefined);
+      assert.strictEqual(
+        pref?.modelConfigOptionValues?.["model-a"]?.["context_window"],
+        undefined
+      );
+    });
+  });
+
+  suite("Per-Model Config Switching and Restore", () => {
+    const optionsForModel = (label: "A" | "B") => [
+      {
+        id: "thought_level",
+        name: "Thought Level",
+        category: "thought_level",
+        options: [
+          { value: "off", name: "Off" },
+          { value: "low", name: "Low" },
+          { value: "medium", name: "Medium" },
+          { value: "high", name: "High" },
+        ],
+        currentValue: "medium",
+      },
+      {
+        id: "context_window",
+        name: "Context Window",
+        category: "model_config",
+        options: [
+          { value: label === "A" ? "1m" : "200k", name: "Window" },
+          { value: label === "A" ? "200k" : "1m", name: "Other window" },
+        ],
+        currentValue: label === "A" ? "1m" : "200k",
+      },
+      {
+        id: "fast_mode",
+        name: "Fast Mode",
+        category: "model_config",
+        optionType: "boolean",
+        options: [
+          { value: "true", name: "On" },
+          { value: "false", name: "Off" },
+        ],
+        currentValue: "false",
+      },
+    ];
+
+    class SwitchingClient extends TestACPClient {
+      currentModel = "model-a";
+      calls: Array<{ id: string; value: string }> = [];
+      modelOrder: string[] = [];
+
+      constructor(
+        private readonly optionsByModel: Record<string, any[]> = {
+          "model-a": optionsForModel("A"),
+          "model-b": optionsForModel("B"),
+        }
+      ) {
+        super();
+      }
+
+      getSessionMetadata(_sessionId: string) {
+        return {
+          modes: null,
+          models: {
+            availableModels: Object.keys(this.optionsByModel).map((id) => ({
+              modelId: id,
+              name: id,
+            })),
+            currentModelId: this.currentModel,
+          },
+          genericConfigOptions: this.optionsByModel[this.currentModel] ?? [],
+          commands: null,
+        };
+      }
+
+      async setModel(modelId: string): Promise<void> {
+        await super.setModel(modelId);
+        this.modelOrder.push(modelId);
+        this.currentModel = modelId;
+      }
+
+      async setConfigOption(configId: string, value: string): Promise<void> {
+        await super.setConfigOption(configId, value);
+        this.calls.push({ id: configId, value });
+      }
+    }
+
+    test("restores every saved model_config and thought_level on model switch", async () => {
+      await memento.update("vscode-acp-chat.agentPreferences.v1", {
+        "test-agent": {
+          starredModels: [],
+          configOptionValues: {},
+          modelConfigOptionValues: {
+            "model-a": {
+              thought_level: "high",
+              context_window: "1m",
+              fast_mode: "true",
+            },
+            "model-b": {
+              thought_level: "low",
+              context_window: "200k",
+              fast_mode: "false",
+            },
+          },
+        },
+      });
+
+      const client = new SwitchingClient();
+      const provider = ChatViewProvider.createForTest(
+        mockExtensionUri,
+        client as any,
+        memento as any
+      );
+
+      await (provider as any).handleModelChange(
+        "model-b",
+        "test-agent",
+        "test-session"
+      );
+
+      assert.deepStrictEqual(
+        client.calls.map((c) => `${c.id}=${c.value}`),
+        ["thought_level=low", "context_window=200k", "fast_mode=false"]
+      );
+      assert.strictEqual(
+        getAgentPrefs(memento, "test-agent")?.modelId,
+        "model-b"
+      );
+    });
+
+    test("makes no config RPCs for a model with no saved values", async () => {
+      const client = new SwitchingClient();
+      const provider = ChatViewProvider.createForTest(
+        mockExtensionUri,
+        client as any,
+        memento as any
+      );
+
+      await (provider as any).handleModelChange(
+        "model-b",
+        "test-agent",
+        "test-session"
+      );
+
+      assert.strictEqual(client.getSetConfigOptionCallCount(), 0);
+    });
+
+    test("skips saved values that the target model no longer offers", async () => {
+      await memento.update("vscode-acp-chat.agentPreferences.v1", {
+        "test-agent": {
+          starredModels: [],
+          configOptionValues: {},
+          modelConfigOptionValues: {
+            "model-b": { thought_level: "max", removed_option: "x" },
+          },
+        },
+      });
+
+      const client = new SwitchingClient();
+      const provider = ChatViewProvider.createForTest(
+        mockExtensionUri,
+        client as any,
+        memento as any
+      );
+
+      await (provider as any).handleModelChange(
+        "model-b",
+        "test-agent",
+        "test-session"
+      );
+
+      assert.strictEqual(client.getSetConfigOptionCallCount(), 0);
+    });
+
+    test("restores a parameter that only appears after another one is applied", async () => {
+      class CascadeClient extends TestACPClient {
+        unlocked = false;
+        calls: string[] = [];
+
+        getSessionMetadata(_sessionId: string) {
+          const genericConfigOptions: any[] = [
+            {
+              id: "p1",
+              name: "P1",
+              category: "model_config",
+              options: [
+                { value: "on", name: "On" },
+                { value: "off", name: "Off" },
+              ],
+              currentValue: "off",
+            },
+          ];
+          if (this.unlocked) {
+            genericConfigOptions.push({
+              id: "p2",
+              name: "P2",
+              category: "model_config",
+              options: [{ value: "x", name: "X" }],
+              currentValue: "x",
+            });
+          }
+          return {
+            modes: null,
+            models: {
+              availableModels: [{ modelId: "model-a", name: "Model A" }],
+              currentModelId: "model-a",
+            },
+            genericConfigOptions,
+            commands: null,
+          };
+        }
+
+        async setConfigOption(configId: string, value: string): Promise<void> {
+          await super.setConfigOption(configId, value);
+          this.calls.push(configId);
+          if (configId === "p1") this.unlocked = true;
+        }
+      }
+
+      await memento.update("vscode-acp-chat.agentPreferences.v1", {
+        "test-agent": {
+          starredModels: [],
+          configOptionValues: {},
+          modelConfigOptionValues: {
+            "model-a": { p1: "on", p2: "x" },
+          },
+        },
+      });
+
+      const client = new CascadeClient();
+      const provider = ChatViewProvider.createForTest(
+        mockExtensionUri,
+        client as any,
+        memento as any
+      );
+
+      await (provider as any).restorePerModelConfigOptions(
+        "model-a",
+        "test-agent",
+        "test-session"
+      );
+
+      assert.deepStrictEqual(client.calls, ["p1", "p2"]);
+    });
+
+    test("keeps restoring remaining options after one fails and still syncs metadata", async () => {
+      class FailingOptionClient extends TestACPClient {
+        calls: string[] = [];
+
+        getSessionMetadata(_sessionId: string) {
+          return {
+            modes: null,
+            models: {
+              availableModels: [{ modelId: "model-a", name: "Model A" }],
+              currentModelId: "model-a",
+            },
+            genericConfigOptions: [
+              {
+                id: "p1",
+                name: "P1",
+                category: "model_config",
+                options: [
+                  { value: "on", name: "On" },
+                  { value: "off", name: "Off" },
+                ],
+                currentValue: "off",
+              },
+              {
+                id: "p2",
+                name: "P2",
+                category: "model_config",
+                options: [
+                  { value: "on", name: "On" },
+                  { value: "off", name: "Off" },
+                ],
+                currentValue: "off",
+              },
+            ],
+            commands: null,
+          };
+        }
+
+        async setConfigOption(configId: string, value: string): Promise<void> {
+          await super.setConfigOption(configId, value);
+          this.calls.push(configId);
+          if (configId === "p1") {
+            throw new Error("p1 failed");
+          }
+        }
+      }
+
+      await memento.update("vscode-acp-chat.agentPreferences.v1", {
+        "test-agent": {
+          starredModels: [],
+          configOptionValues: {},
+          modelConfigOptionValues: {
+            "model-a": { p1: "on", p2: "on" },
+          },
+        },
+      });
+
+      const client = new FailingOptionClient();
+      const provider = ChatViewProvider.createForTest(
+        mockExtensionUri,
+        client as any,
+        memento as any
+      );
+      const metadataSends: string[] = [];
+      (provider as any).sendSessionMetadata = (
+        _agentId: string,
+        sessionId: string
+      ) => metadataSends.push(sessionId);
+
+      await (provider as any).handleModelChange(
+        "model-a",
+        "test-agent",
+        "test-session"
+      );
+
+      assert.deepStrictEqual(client.calls, ["p1", "p2"]);
+      assert.ok(metadataSends.length >= 1);
+    });
+
+    test("drains pending config_option_update notifications before restoring", async () => {
+      class BarrierClient extends TestACPClient {
+        private currentModel = "model-a";
+        private thought = "medium";
+        private onUpdate: ((notification: any) => void) | null = null;
+
+        setOnSessionUpdate(callback?: (notification: any) => void): () => void {
+          this.onUpdate = callback ?? null;
+          return () => {};
+        }
+
+        private buildOptions() {
+          return [
+            {
+              id: "thought_level",
+              name: "Thought Level",
+              category: "thought_level",
+              options: [
+                { value: "low", name: "Low" },
+                { value: "high", name: "High" },
+              ],
+              currentValue: this.thought,
+            },
+          ];
+        }
+
+        updateSessionMetadataFromConfigOptions(configOptions: any[]): void {
+          const thought = configOptions.find(
+            (opt) => opt.id === "thought_level"
+          );
+          if (thought) this.thought = thought.currentValue;
+        }
+
+        getSessionMetadata(_sessionId: string) {
+          return {
+            modes: null,
+            models: {
+              availableModels: [
+                { modelId: "model-a", name: "Model A" },
+                { modelId: "model-b", name: "Model B" },
+              ],
+              currentModelId: this.currentModel,
+            },
+            genericConfigOptions: this.buildOptions(),
+            commands: null,
+          };
+        }
+
+        async setModel(modelId: string): Promise<void> {
+          await super.setModel(modelId);
+          this.currentModel = modelId;
+          // Agents announce the target model's defaults while switching.
+          this.thought = "low";
+          this.onUpdate?.({
+            sessionId: "test-session",
+            update: {
+              sessionUpdate: "config_option_update",
+              configOptions: this.buildOptions(),
+            },
+          });
+        }
+
+        async setConfigOption(configId: string, value: string): Promise<void> {
+          await super.setConfigOption(configId, value);
+          if (configId === "thought_level") this.thought = value;
+        }
+
+        getThought(): string {
+          return this.thought;
+        }
+      }
+
+      await memento.update("vscode-acp-chat.agentPreferences.v1", {
+        "test-agent": {
+          starredModels: [],
+          configOptionValues: {},
+          modelConfigOptionValues: { "model-b": { thought_level: "high" } },
+        },
+      });
+
+      const client = new BarrierClient();
+      const provider = ChatViewProvider.createForTest(
+        mockExtensionUri,
+        client as any,
+        memento as any
+      );
+
+      await (provider as any).handleModelChange(
+        "model-b",
+        "test-agent",
+        "test-session"
+      );
+
+      assert.strictEqual(client.getThought(), "high");
+      assert.strictEqual(client.lastSetConfigOptionValue, "high");
+    });
+
+    test("serializes rapid model switches and converges on the last model", async () => {
+      const client = new SwitchingClient();
+      const provider = ChatViewProvider.createForTest(
+        mockExtensionUri,
+        client as any,
+        memento as any
+      );
+
+      await Promise.all([
+        (provider as any).handleModelChange(
+          "model-b",
+          "test-agent",
+          "test-session"
+        ),
+        (provider as any).handleModelChange(
+          "model-a",
+          "test-agent",
+          "test-session"
+        ),
+        (provider as any).handleModelChange(
+          "model-b",
+          "test-agent",
+          "test-session"
+        ),
+      ]);
+
+      assert.deepStrictEqual(client.modelOrder, [
+        "model-b",
+        "model-a",
+        "model-b",
+      ]);
+      assert.strictEqual(
+        getAgentPrefs(memento, "test-agent")?.modelId,
+        "model-b"
+      );
+    });
+
+    test("does not lose concurrent preference updates", async () => {
+      const provider = ChatViewProvider.createForTest(
+        mockExtensionUri,
+        new SwitchingClient() as any,
+        memento as any
+      );
+
+      await Promise.all([
+        (provider as any).updateAgentPreference("test-agent", (pref: any) => ({
+          ...pref,
+          modeId: "mode-x",
+        })),
+        (provider as any).updateAgentPreference("test-agent", (pref: any) => ({
+          ...pref,
+          modelId: "model-y",
+        })),
+      ]);
+
+      const pref = getAgentPrefs(memento, "test-agent");
+      assert.strictEqual(pref?.modeId, "mode-x");
+      assert.strictEqual(pref?.modelId, "model-y");
+    });
+
+    test("rolls back the optimistic UI and skips persistence when setModel fails", async () => {
+      class FailingSetModelClient extends SwitchingClient {
+        async setModel(): Promise<void> {
+          throw new Error("setModel failed");
+        }
+      }
+
+      const client = new FailingSetModelClient();
+      const provider = ChatViewProvider.createForTest(
+        mockExtensionUri,
+        client as any,
+        memento as any
+      );
+      const metadataSends: string[] = [];
+      (provider as any).sendSessionMetadata = (
+        _agentId: string,
+        sessionId: string
+      ) => metadataSends.push(sessionId);
+
+      await (provider as any).handleModelChange(
+        "model-b",
+        "test-agent",
+        "test-session"
+      );
+
+      assert.ok(metadataSends.length >= 1);
+      assert.strictEqual(
+        getAgentPrefs(memento, "test-agent")?.modelId,
+        undefined
+      );
+    });
+
+    test("restores the current model's preferences when the saved model is gone", async () => {
+      await memento.update("vscode-acp-chat.agentPreferences.v1", {
+        "test-agent": {
+          modelId: "gone-model",
+          starredModels: [],
+          configOptionValues: { thought_level: "off" },
+          modelConfigOptionValues: {
+            "gone-model": { thought_level: "off" },
+            "model-b": { thought_level: "high" },
+          },
+        },
+      });
+
+      const client = new SwitchingClient();
+      client.currentModel = "model-b";
+      const provider = ChatViewProvider.createForTest(
+        mockExtensionUri,
+        client as any,
+        memento as any
+      );
+
+      await (provider as any).restoreSessionPreferences(
+        "test-agent",
+        "test-session"
+      );
+
+      assert.strictEqual(client.getSetModelCallCount(), 0);
+      assert.strictEqual(client.getSetConfigOptionCallCount(), 1);
+      assert.strictEqual(client.lastSetConfigOptionId, "thought_level");
+      assert.strictEqual(client.lastSetConfigOptionValue, "high");
+    });
+
+    test("restores the replacement model's preferences when forcing off a removed model", async () => {
+      await memento.update("vscode-acp-chat.agentPreferences.v1", {
+        "test-agent": {
+          starredModels: [],
+          configOptionValues: {},
+          modelConfigOptionValues: { "model-b": { thought_level: "low" } },
+        },
+      });
+
+      class RemovedModelClient extends SwitchingClient {
+        getSessionMetadata(_sessionId: string) {
+          return {
+            modes: null,
+            models: {
+              availableModels: [{ modelId: "model-b", name: "Model B" }],
+              currentModelId: "removed-model",
+            },
+            genericConfigOptions: optionsForModel("B"),
+            commands: null,
+          };
+        }
+      }
+
+      const client = new RemovedModelClient();
+      const provider = ChatViewProvider.createForTest(
+        mockExtensionUri,
+        client as any,
+        memento as any
+      );
+
+      await (provider as any).ensureValidSessionModel(
+        "test-agent",
+        "test-session"
+      );
+
+      assert.strictEqual(client.lastSetModelId, "model-b");
+      assert.strictEqual(client.lastSetConfigOptionId, "thought_level");
+      assert.strictEqual(client.lastSetConfigOptionValue, "low");
+    });
+
+    test("validates and restores preferences after a lazy reload on reconnect", async () => {
+      await memento.update("vscode-acp-chat.agentPreferences.v1", {
+        "test-agent": {
+          starredModels: [],
+          configOptionValues: {},
+          modelConfigOptionValues: { "model-b": { thought_level: "low" } },
+        },
+      });
+
+      let currentModel = "removed-model";
+      let thought = "medium";
+      const calls: string[] = [];
+      const client = {
+        setAgent: () => {},
+        getAgentId: () => "test-agent",
+        getAgentName: () => "Test Agent",
+        getState: () => "connected",
+        getCurrentSessionId: () => null,
+        getAgentCapabilities: () => ({
+          loadSession: true,
+          sessionCapabilities: { close: {} },
+        }),
+        getNesDocumentCapabilities: () => ({
+          didOpen: false,
+          didChange: null,
+          didClose: false,
+          didSave: false,
+          didFocus: false,
+        }),
+        getSessionMetadata: () => ({
+          modes: null,
+          models: {
+            availableModels: [{ modelId: "model-b", name: "Model B" }],
+            currentModelId: currentModel,
+          },
+          genericConfigOptions: optionsForModel("B"),
+          commands: null,
+          lastUsageUpdate: null,
+        }),
+        getLastUsageUpdate: () => null,
+        clearLastUsageUpdate: () => {},
+        setOnStateChange: () => () => {},
+        setOnSessionUpdate: () => () => {},
+        setOnStderr: () => () => {},
+        setOnReadTextFile: () => {},
+        setOnWriteTextFile: () => {},
+        setOnCreateTerminal: () => {},
+        setOnTerminalOutput: () => {},
+        setOnWaitForTerminalExit: () => {},
+        setOnKillTerminalCommand: () => {},
+        setOnReleaseTerminal: () => {},
+        setOnPermissionRequest: () => {},
+        setOnElicitationRequest: () => {},
+        setOnElicitationComplete: () => {},
+        isConnected: () => true,
+        connect: async () => {},
+        newSession: async () => ({ sessionId: "new-session" }),
+        setModel: async (modelId: string) => {
+          currentModel = modelId;
+          calls.push(`model=${modelId}`);
+        },
+        setConfigOption: async (configId: string, value: string) => {
+          calls.push(`${configId}=${value}`);
+          if (configId === "thought_level") thought = value;
+        },
+        loadSession: async () => {},
+        sendMessage: async () => ({ stopReason: "end_turn" }),
+        closeSession: async () => {},
+        cancel: async () => {},
+        listSessions: async () => ({ sessions: [] }),
+        dispose: () => {},
+      };
+
+      const provider = ChatViewProvider.createForTest(
+        mockExtensionUri,
+        client as any,
+        memento as any
+      );
+      (provider as any).postMessage = () => {};
+
+      const sessionId = "reconnect-session";
+      (provider as any).activeSessionId = sessionId;
+      (provider as any).activeAgentId = "test-agent";
+      (provider as any).openSessions.set(sessionId, {
+        sessionId,
+        agentId: "test-agent",
+        agentName: "Test Agent",
+        title: "Session title",
+      });
+
+      await (provider as any).handleUserMessage(
+        "test-agent",
+        sessionId,
+        "Continue"
+      );
+
+      assert.ok(calls.includes("model=model-b"));
+      assert.ok(calls.includes("thought_level=low"));
+      assert.strictEqual(currentModel, "model-b");
+      assert.strictEqual(thought, "low");
     });
   });
 

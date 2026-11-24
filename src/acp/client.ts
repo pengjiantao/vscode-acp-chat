@@ -255,6 +255,25 @@ export function extractConfigOptions(
 }
 
 /**
+ * Whether a config option is scoped to the current model, meaning its value
+ * must be stored per model ID and restored when that model becomes active.
+ *
+ * - `thought_level` is matched by `category` and, for older agents/tests that
+ *   omit `category`, by its well-known `id`.
+ * - `model_config` is matched by `category` only: it is a category that can
+ *   contain multiple differently-named parameters, not a fixed option `id`.
+ */
+export function isModelScopedConfigOption(
+  opt: Pick<GenericConfigOption, "id" | "category">
+): boolean {
+  return (
+    opt.category === "thought_level" ||
+    opt.id === "thought_level" ||
+    opt.category === "model_config"
+  );
+}
+
+/**
  * Backwards-compatible wrapper around {@link extractConfigOptions} that
  * only returns the model and mode state. Kept for existing callers and
  * tests.
@@ -1546,17 +1565,20 @@ export class ACPClient {
   /**
    * Update session metadata from a configOptions array.
    * Used when receiving `config_option_update` notifications from the agent.
+   * Returns the converted state so callers can tell whether the response
+   * actually carried model/mode information.
    */
   updateSessionMetadataFromConfigOptions(
     configOptions: Array<SessionConfigOption>,
     sessionId: string
-  ): void {
+  ): ReturnType<typeof extractConfigOptions> | null {
     const meta = this.getSessionMetadata(sessionId);
-    if (!meta) return;
+    if (!meta) return null;
     const converted = extractConfigOptions(configOptions);
     if (converted.models) meta.models = converted.models;
     if (converted.modes) meta.modes = converted.modes;
     meta.genericConfigOptions = converted.generic;
+    return converted;
   }
 
   /**
@@ -1612,11 +1634,20 @@ export class ACPClient {
         value: modelId,
       }
     );
-    if (response.configOptions) {
-      this.updateSessionMetadataFromConfigOptions(
-        response.configOptions,
-        sessionId
-      );
+    const converted = response.configOptions
+      ? this.updateSessionMetadataFromConfigOptions(
+          response.configOptions,
+          sessionId
+        )
+      : null;
+    // Some agents omit `configOptions` (or return a partial list without the
+    // `model` entry). Fall back to the requested model so later reads of
+    // `metadata.models.currentModelId` never see the previous model.
+    if (!converted?.models) {
+      const meta = this.getSessionMetadata(sessionId);
+      if (meta?.models) {
+        meta.models.currentModelId = modelId;
+      }
     }
   }
 
