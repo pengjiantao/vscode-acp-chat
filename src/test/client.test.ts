@@ -7,6 +7,7 @@ import {
   ACPClient,
   extractConfigOptions,
   extractModelsAndModesFromConfigOptions,
+  isModelScopedConfigOption,
   sanitizeMcpServerName,
   getUniqueMcpServerName,
   MAX_MCP_SERVER_NAME_LENGTH,
@@ -1281,6 +1282,78 @@ suite("ACPClient with configOptions format", () => {
     );
   });
 
+  test("setModel falls back to the requested model when configOptions are omitted", async () => {
+    const fallbackClient = new ACPClient({
+      agentConfig: {
+        id: "mock-agent",
+        name: "Mock Agent",
+        command: "mock",
+        args: [],
+      },
+      spawn: (() =>
+        createMockProcess({
+          enableLoadSession: true,
+          useConfigOptions: true,
+          setConfigOptionResponseMode: "omit-config-options",
+        })) as unknown as SpawnFunction,
+      skipAvailabilityCheck: true,
+    });
+
+    try {
+      await fallbackClient.connect();
+      const response = await fallbackClient.newSession("/test/dir");
+      await fallbackClient.setModel(
+        "anthropic/claude-3-opus",
+        response.sessionId
+      );
+
+      const metadata = fallbackClient.getSessionMetadata(response.sessionId);
+      assert.strictEqual(
+        metadata?.models?.currentModelId,
+        "anthropic/claude-3-opus"
+      );
+    } finally {
+      fallbackClient.dispose();
+    }
+  });
+
+  test("setModel falls back when the response omits the model option", async () => {
+    const fallbackClient = new ACPClient({
+      agentConfig: {
+        id: "mock-agent",
+        name: "Mock Agent",
+        command: "mock",
+        args: [],
+      },
+      spawn: (() =>
+        createMockProcess({
+          enableLoadSession: true,
+          useConfigOptions: true,
+          setConfigOptionResponseMode: "omit-model",
+        })) as unknown as SpawnFunction,
+      skipAvailabilityCheck: true,
+    });
+
+    try {
+      await fallbackClient.connect();
+      const response = await fallbackClient.newSession("/test/dir");
+      await fallbackClient.setModel(
+        "anthropic/claude-3-opus",
+        response.sessionId
+      );
+
+      const metadata = fallbackClient.getSessionMetadata(response.sessionId);
+      assert.strictEqual(
+        metadata?.models?.currentModelId,
+        "anthropic/claude-3-opus"
+      );
+      // A partial response must not wipe the rest of the model list.
+      assert.strictEqual(metadata?.models?.availableModels.length, 2);
+    } finally {
+      fallbackClient.dispose();
+    }
+  });
+
   test("setMode should use setSessionConfigOption and update metadata", async () => {
     await client.connect();
     const response = await client.newSession("/test/dir");
@@ -1621,6 +1694,86 @@ suite("extractConfigOptions", () => {
     const result = extractConfigOptions(configOptions);
     assert.strictEqual(result.generic.length, 1);
     assert.strictEqual(result.generic[0].currentValue, "false");
+  });
+
+  test("extracts model_config select options with category preserved", () => {
+    const configOptions: SessionConfigOption[] = [
+      {
+        id: "context_window",
+        name: "Context Window",
+        category: "model_config",
+        type: "select",
+        currentValue: "1m",
+        options: [
+          { value: "200k", name: "200k" },
+          { value: "1m", name: "1m" },
+        ],
+      },
+    ];
+    const result = extractConfigOptions(configOptions);
+    assert.strictEqual(result.generic.length, 1);
+    assert.strictEqual(result.generic[0].id, "context_window");
+    assert.strictEqual(result.generic[0].category, "model_config");
+    assert.strictEqual(result.generic[0].optionType, "select");
+    assert.strictEqual(result.generic[0].currentValue, "1m");
+  });
+
+  test("extracts model_config boolean options as a two-option select", () => {
+    const configOptions: SessionConfigOption[] = [
+      {
+        id: "fast_mode",
+        name: "Fast Mode",
+        category: "model_config",
+        type: "boolean",
+        currentValue: true,
+      },
+    ];
+    const result = extractConfigOptions(configOptions);
+    assert.strictEqual(result.generic.length, 1);
+    assert.strictEqual(result.generic[0].id, "fast_mode");
+    assert.strictEqual(result.generic[0].category, "model_config");
+    assert.strictEqual(result.generic[0].optionType, "boolean");
+    assert.strictEqual(result.generic[0].currentValue, "true");
+    assert.deepStrictEqual(
+      result.generic[0].options.map((o) => o.value),
+      ["true", "false"]
+    );
+  });
+
+  suite("isModelScopedConfigOption", () => {
+    test("matches model_config, thought_level category, and thought_level id", () => {
+      assert.strictEqual(
+        isModelScopedConfigOption({
+          id: "context_window",
+          category: "model_config",
+        }),
+        true
+      );
+      assert.strictEqual(
+        isModelScopedConfigOption({ id: "effort", category: "thought_level" }),
+        true
+      );
+      assert.strictEqual(
+        isModelScopedConfigOption({ id: "thought_level", category: null }),
+        true
+      );
+    });
+
+    test("rejects unrelated or uncategorized options", () => {
+      assert.strictEqual(
+        isModelScopedConfigOption({ id: "theme", category: null }),
+        false
+      );
+      assert.strictEqual(
+        isModelScopedConfigOption({ id: "theme", category: "_custom" }),
+        false
+      );
+      // `model_config` is a category, not a reserved option id.
+      assert.strictEqual(
+        isModelScopedConfigOption({ id: "model_config", category: null }),
+        false
+      );
+    });
   });
 
   suite("MCP server name utilities", () => {

@@ -19,6 +19,12 @@ export interface MockACPServerOptions {
   enableAdditionalDirectories?: boolean;
   enableNesDocument?: boolean;
   useConfigOptions?: boolean;
+  /**
+   * Shape of the `session/set_config_option` response. `"full"` (default)
+   * mirrors real agents; `"omit-config-options"` and `"omit-model"` exercise
+   * the client's local fallback for `metadata.models.currentModelId`.
+   */
+  setConfigOptionResponseMode?: "full" | "omit-config-options" | "omit-model";
   emitUsageUpdate?: UsageUpdatePayload | null;
   /**
    * When set, `session/load` also broadcasts `available_commands_update` for
@@ -48,6 +54,8 @@ export class MockACPServer {
   private enableAdditionalDirectories: boolean;
   private enableNesDocument: boolean;
   private useConfigOptions: boolean;
+  private setConfigOptionResponseMode:
+    "full" | "omit-config-options" | "omit-model";
   private emitUsageUpdate: UsageUpdatePayload | null;
   private emitCommandsOnLoad: "pre-response" | "post-response" | null;
 
@@ -74,6 +82,8 @@ export class MockACPServer {
       options.enableAdditionalDirectories ?? false;
     this.enableNesDocument = options.enableNesDocument ?? false;
     this.useConfigOptions = options.useConfigOptions ?? false;
+    this.setConfigOptionResponseMode =
+      options.setConfigOptionResponseMode ?? "full";
     this.emitUsageUpdate = options.emitUsageUpdate ?? null;
     this.emitCommandsOnLoad = options.emitCommandsOnLoad ?? null;
 
@@ -698,65 +708,75 @@ export class MockACPServer {
     const boolValue = rawValue === true || rawValue === "true";
     const strValue = String(rawValue);
 
+    if (this.setConfigOptionResponseMode === "omit-config-options") {
+      this.sendResponse(id, {});
+      return;
+    }
+
     // Return configOptions with the updated value
+    const configOptions: acp.SessionConfigOption[] = [
+      {
+        id: "model",
+        name: "Model",
+        category: "model",
+        type: "select",
+        currentValue:
+          configId === "model" && !isBooleanRequest
+            ? strValue
+            : "anthropic/claude-3-sonnet",
+        options: [
+          {
+            value: "anthropic/claude-3-sonnet",
+            name: "Anthropic/Claude 3 Sonnet",
+          },
+          {
+            value: "anthropic/claude-3-opus",
+            name: "Anthropic/Claude 3 Opus",
+          },
+        ],
+      },
+      {
+        id: "mode",
+        name: "Session Mode",
+        category: "mode",
+        type: "select",
+        currentValue:
+          configId === "mode" && !isBooleanRequest ? strValue : "code",
+        options: [
+          { value: "code", name: "Code" },
+          { value: "architect", name: "Architect" },
+        ],
+      },
+      {
+        id: "thought_level",
+        name: "Thought Level",
+        category: "thought_level",
+        type: "select",
+        currentValue:
+          configId === "thought_level" && !isBooleanRequest
+            ? strValue
+            : "medium",
+        options: [
+          { value: "off", name: "Off" },
+          { value: "low", name: "Low" },
+          { value: "medium", name: "Medium" },
+          { value: "high", name: "High" },
+        ],
+      },
+      {
+        id: "verbose",
+        name: "Verbose",
+        type: "boolean",
+        currentValue:
+          configId === "verbose" && isBooleanRequest ? boolValue : false,
+      },
+    ];
+
     const response: acp.SetSessionConfigOptionResponse = {
-      configOptions: [
-        {
-          id: "model",
-          name: "Model",
-          category: "model",
-          type: "select",
-          currentValue:
-            configId === "model" && !isBooleanRequest
-              ? strValue
-              : "anthropic/claude-3-sonnet",
-          options: [
-            {
-              value: "anthropic/claude-3-sonnet",
-              name: "Anthropic/Claude 3 Sonnet",
-            },
-            {
-              value: "anthropic/claude-3-opus",
-              name: "Anthropic/Claude 3 Opus",
-            },
-          ],
-        },
-        {
-          id: "mode",
-          name: "Session Mode",
-          category: "mode",
-          type: "select",
-          currentValue:
-            configId === "mode" && !isBooleanRequest ? strValue : "code",
-          options: [
-            { value: "code", name: "Code" },
-            { value: "architect", name: "Architect" },
-          ],
-        },
-        {
-          id: "thought_level",
-          name: "Thought Level",
-          category: "thought_level",
-          type: "select",
-          currentValue:
-            configId === "thought_level" && !isBooleanRequest
-              ? strValue
-              : "medium",
-          options: [
-            { value: "off", name: "Off" },
-            { value: "low", name: "Low" },
-            { value: "medium", name: "Medium" },
-            { value: "high", name: "High" },
-          ],
-        },
-        {
-          id: "verbose",
-          name: "Verbose",
-          type: "boolean",
-          currentValue:
-            configId === "verbose" && isBooleanRequest ? boolValue : false,
-        },
-      ],
+      configOptions:
+        this.setConfigOptionResponseMode === "omit-model"
+          ? configOptions.filter((opt) => opt.id !== "model")
+          : configOptions,
     };
 
     this.sendResponse(id, response);

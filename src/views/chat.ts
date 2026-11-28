@@ -5,7 +5,9 @@ import { getAdditionalDirectories, getWorkspaceRoot } from "../utils/workspace";
 import {
   ACPClient,
   isAuthRequiredError,
+  isModelScopedConfigOption,
   type ContextUsageUpdate,
+  type GenericConfigOption,
 } from "../acp/client";
 import { AgentPool } from "../acp/agent-pool";
 import { AuthManager } from "../acp/auth-manager";
@@ -311,6 +313,23 @@ export class ChatViewProvider
   );
 
   private webviewPostNotifier = new AsyncSerialQueue();
+
+  /**
+   * Per-session serial queues for model/mode/config RPCs and preference
+   * restoration. Serializing per session prevents `setModel` and
+   * `setConfigOption` bursts from interleaving, while keeping unrelated
+   * sessions independent.
+   */
+  private sessionConfigQueues = new Map<
+    string,
+    { queue: AsyncSerialQueue; disposed: boolean }
+  >();
+
+  /**
+   * Serializes globalState preference read-modify-write cycles so concurrent
+   * updates cannot overwrite each other (lost updates).
+   */
+  private prefUpdateQueue = new AsyncSerialQueue();
 
   private generatingSessions = new Set<string>();
 
@@ -954,6 +973,12 @@ export class ChatViewProvider
         // ignore
       }
     }
+    for (const entry of this.sessionConfigQueues.values()) {
+      entry.disposed = true;
+      entry.queue.dispose();
+    }
+    this.sessionConfigQueues.clear();
+    this.prefUpdateQueue.dispose();
     this.documentSyncManager.dispose();
     this.diffManager.dispose();
   }
@@ -1565,6 +1590,7 @@ export class ChatViewProvider
     this.pendingSessionCreations.delete(sessionId);
     this.pendingSessionLoads.delete(sessionId);
     this.pendingForks.delete(sessionId);
+    this.disposeSessionConfigQueue(sessionId);
 
     // Capture the closing tab's agent up-front so we can reuse it later if this
     // close leaves the panel with no tabs.
@@ -1829,6 +1855,8 @@ export class ChatViewProvider
     agentId: string,
     sessionId: string
   ): Promise<void> {
+    this.disposeSessionConfigQueue(sessionId);
+
     // 1. Cancel if the session is currently running
     if (this.generatingSessions.delete(sessionId)) {
       await this.agentPool.cancelSession(agentId, sessionId);
@@ -2521,6 +2549,10 @@ export class ChatViewProvider
               additionalDirectories: getAdditionalDirectories(),
             });
             this.agentPool.markSessionLoadedOnClient(client, resolvedSessionId);
+            // Drain replayed `config_option_update` notifications before
+            // validating the model so the fallback reads the settled state.
+            await this.sessionUpdateNotifier.waitForIdle();
+            await this.ensureValidSessionModel(agentId, resolvedSessionId);
             this.sendSessionMetadata(agentId, resolvedSessionId);
             this.sendContextUsage(agentId, resolvedSessionId);
           } catch (loadErr) {
@@ -2717,52 +2749,181 @@ export class ChatViewProvider
     });
   }
 
-  public async restoreSessionPreferences(
+  /**
+   * Run a model/mode/config task through the session's serial queue. The
+   * returned Promise settles with the task's outcome so callers observe real
+   * failures (unlike `AsyncSerialQueue.enqueue`, which swallows them).
+   */
+  private runSessionConfigTask(
+    sessionId: string,
+    task: () => Promise<void>
+  ): Promise<void> {
+    if (this.isDisposed) return Promise.resolve();
+
+    let entry = this.sessionConfigQueues.get(sessionId);
+    if (!entry) {
+      entry = { queue: new AsyncSerialQueue(), disposed: false };
+      this.sessionConfigQueues.set(sessionId, entry);
+    }
+    const queueEntry = entry;
+    if (queueEntry.disposed) return Promise.resolve();
+
+    return new Promise<void>((resolve, reject) => {
+      if (this.isDisposed || queueEntry.disposed) {
+        resolve();
+        return;
+      }
+      queueEntry.queue.enqueue(async () => {
+        if (this.isDisposed || queueEntry.disposed) {
+          resolve();
+          return;
+        }
+        try {
+          await task();
+          resolve();
+        } catch (error) {
+          reject(error);
+        }
+      });
+    });
+  }
+
+  private disposeSessionConfigQueue(sessionId: string): void {
+    const entry = this.sessionConfigQueues.get(sessionId);
+    if (!entry) return;
+    entry.disposed = true;
+    entry.queue.dispose();
+    this.sessionConfigQueues.delete(sessionId);
+  }
+
+  /** Active model ID of the session, or undefined when no model applies. */
+  private resolveSessionModelId(
+    client: ACPClient,
+    sessionId: string
+  ): string | undefined {
+    const models = client.getSessionMetadata(sessionId)?.models;
+    if (!models || !models.currentModelId) {
+      return undefined;
+    }
+    return models.currentModelId;
+  }
+
+  private getModelScopedConfigOptionIds(
     agentId: string,
     sessionId: string
+  ): Set<string> {
+    const client = this.agentPool.getSessionClientSync(agentId, sessionId);
+    const metadata = client?.getSessionMetadata(sessionId);
+    const ids = new Set<string>();
+    for (const opt of metadata?.genericConfigOptions ?? []) {
+      if (isModelScopedConfigOption(opt)) {
+        ids.add(opt.id);
+      }
+    }
+    return ids;
+  }
+
+  /**
+   * Apply saved config values, re-reading the latest metadata after each
+   * successful RPC so options unlocked by a previous value are still seen.
+   * Each config ID is attempted at most once per call (bounded convergence).
+   * Individual failures are logged and do not stop the remaining options.
+   */
+  private async applyConfigOptionValues(
+    values: Record<string, string>,
+    agentId: string,
+    sessionId: string,
+    accept: (opt: GenericConfigOption) => boolean
   ): Promise<void> {
     const client = this.agentPool.getSessionClientSync(agentId, sessionId);
     if (!client) return;
 
-    const pref = this.getAgentPreferences(agentId);
-    const metadata = client.getSessionMetadata(sessionId);
+    const attempted = new Set<string>();
+    while (true) {
+      const genericOptions =
+        client.getSessionMetadata(sessionId)?.genericConfigOptions ?? [];
+      const nextOpt = genericOptions.find((opt) => {
+        if (attempted.has(opt.id)) return false;
+        if (!accept(opt)) return false;
+        const val = values[opt.id];
+        if (typeof val !== "string" || val.length === 0) return false;
+        return opt.options.some((o) => o.value === val);
+      });
+      if (!nextOpt) break;
 
-    // Restore mode
-    if (pref.modeId && metadata?.modes) {
-      const hasMode = metadata.modes.availableModes.some(
-        (m: { id: string }) => m.id === pref.modeId
-      );
-      if (hasMode) {
-        await client.setMode(pref.modeId, sessionId);
+      attempted.add(nextOpt.id);
+      const targetValue = values[nextOpt.id];
+      try {
+        await client.setConfigOption(nextOpt.id, targetValue, sessionId);
+      } catch (error) {
+        console.warn(
+          `[Chat] Failed to restore config option "${nextOpt.id}" for session "${sessionId}":`,
+          error
+        );
       }
     }
+  }
 
-    // Restore model
-    if (pref.modelId && metadata?.models) {
-      const hasModel = metadata.models.availableModels.some(
-        (m: { modelId: string }) => m.modelId === pref.modelId
-      );
-      if (hasModel) {
-        await client.setModel(pref.modelId, sessionId);
-      }
-    }
+  public async restoreSessionPreferences(
+    agentId: string,
+    sessionId: string
+  ): Promise<void> {
+    return this.runSessionConfigTask(sessionId, async () => {
+      const client = this.agentPool.getSessionClientSync(agentId, sessionId);
+      if (!client) return;
 
-    // Restore generic config options
-    if (pref.configOptionValues && metadata?.genericConfigOptions) {
-      for (const opt of metadata.genericConfigOptions) {
-        const val = pref.configOptionValues[opt.id];
-        if (
-          val &&
-          opt.options.some((o: { value: string }) => o.value === val)
-        ) {
-          await client.setConfigOption(opt.id, val, sessionId);
+      const pref = this.getAgentPreferences(agentId);
+      const metadata = client.getSessionMetadata(sessionId);
+
+      // Restore mode
+      if (pref.modeId && metadata?.modes) {
+        const hasMode = metadata.modes.availableModes.some(
+          (m: { id: string }) => m.id === pref.modeId
+        );
+        if (hasMode) {
+          await client.setMode(pref.modeId, sessionId);
         }
       }
-    }
 
-    if (pref.modelId) {
-      await this.restorePerModelConfigOptions(pref.modelId, agentId, sessionId);
-    }
+      // Restore model, then resolve which model the per-model values belong
+      // to. A preference for an offline model is skipped; the session keeps
+      // its current model and restores that model's values instead.
+      let effectiveModelId = this.resolveSessionModelId(client, sessionId);
+      let hasModels = Boolean(metadata?.models);
+      if (pref.modelId && metadata?.models) {
+        const hasModel = metadata.models.availableModels.some(
+          (m: { modelId: string }) => m.modelId === pref.modelId
+        );
+        if (hasModel) {
+          await client.setModel(pref.modelId, sessionId);
+          await this.sessionUpdateNotifier.waitForIdle();
+          effectiveModelId =
+            this.resolveSessionModelId(client, sessionId) ?? pref.modelId;
+          hasModels = true;
+        }
+      }
+
+      // Restore non-model-scoped generic config options. When the agent has
+      // models, model-scoped entries in `configOptionValues` are legacy data
+      // from an unknown model and must not leak into the current one.
+      if (pref.configOptionValues) {
+        await this.applyConfigOptionValues(
+          pref.configOptionValues,
+          agentId,
+          sessionId,
+          (opt) => !hasModels || !isModelScopedConfigOption(opt)
+        );
+      }
+
+      if (effectiveModelId) {
+        await this.restorePerModelConfigOptions(
+          effectiveModelId,
+          agentId,
+          sessionId
+        );
+      }
+      await this.sessionUpdateNotifier.waitForIdle();
+    });
   }
 
   /**
@@ -2775,51 +2936,46 @@ export class ChatViewProvider
     agentId: string,
     sessionId: string
   ): Promise<void> {
-    const client = this.agentPool.getSessionClientSync(agentId, sessionId);
-    if (!client) return;
+    return this.runSessionConfigTask(sessionId, async () => {
+      const client = this.agentPool.getSessionClientSync(agentId, sessionId);
+      if (!client) return;
 
-    const models = client.getSessionMetadata(sessionId)?.models;
-    if (!models || models.availableModels.length === 0) return;
+      const models = client.getSessionMetadata(sessionId)?.models;
+      if (!models || models.availableModels.length === 0) return;
 
-    if (
-      models.availableModels.some(
-        (m: { modelId: string }) => m.modelId === models.currentModelId
-      )
-    ) {
-      return;
-    }
-
-    const pref = this.getAgentPreferences(agentId);
-    const target =
-      models.availableModels.find(
-        (m: { modelId: string }) => m.modelId === pref.modelId
-      ) ?? models.availableModels[0];
-
-    try {
-      await client.setModel(target.modelId, sessionId);
-      vscode.window.showInformationMessage(
-        `Model "${models.currentModelId}" is no longer available. Switched this session to "${target.name}".`
-      );
-    } catch (error) {
-      console.error("[Chat] Failed to switch to a valid model:", error);
-    }
-  }
-
-  private getThoughtLevelConfigOptionIds(
-    agentId: string,
-    sessionId: string
-  ): Set<string> {
-    const client = this.agentPool.getSessionClientSync(agentId, sessionId);
-    const metadata = client?.getSessionMetadata(sessionId);
-    const ids = new Set<string>();
-    if (metadata?.genericConfigOptions) {
-      for (const opt of metadata.genericConfigOptions) {
-        if (opt.category === "thought_level" || opt.id === "thought_level") {
-          ids.add(opt.id);
-        }
+      if (
+        models.availableModels.some(
+          (m: { modelId: string }) => m.modelId === models.currentModelId
+        )
+      ) {
+        return;
       }
-    }
-    return ids;
+
+      // Capture before `setModel`: the client may update `currentModelId` in
+      // place, which would make the message name the new model instead.
+      const unavailableModelId = models.currentModelId;
+      const pref = this.getAgentPreferences(agentId);
+      const target =
+        models.availableModels.find(
+          (m: { modelId: string }) => m.modelId === pref.modelId
+        ) ?? models.availableModels[0];
+
+      try {
+        await client.setModel(target.modelId, sessionId);
+        await this.sessionUpdateNotifier.waitForIdle();
+        await this.restorePerModelConfigOptions(
+          target.modelId,
+          agentId,
+          sessionId
+        );
+        await this.sessionUpdateNotifier.waitForIdle();
+        vscode.window.showInformationMessage(
+          `Model "${unavailableModelId}" is no longer available. Switched this session to "${target.name}".`
+        );
+      } catch (error) {
+        console.error("[Chat] Failed to switch to a valid model:", error);
+      }
+    });
   }
 
   public async restorePerModelConfigOptions(
@@ -2830,20 +2986,16 @@ export class ChatViewProvider
     const client = this.agentPool.getSessionClientSync(agentId, sessionId);
     if (!client) return;
 
-    const pref = this.getAgentPreferences(agentId);
-    const metadata = client.getSessionMetadata(sessionId);
-    const saved = pref.modelConfigOptionValues?.[modelId];
-    if (saved && metadata?.genericConfigOptions) {
-      for (const opt of metadata.genericConfigOptions) {
-        const val = saved[opt.id];
-        if (
-          val &&
-          opt.options.some((o: { value: string }) => o.value === val)
-        ) {
-          await client.setConfigOption(opt.id, val, sessionId);
-        }
-      }
-    }
+    const saved =
+      this.getAgentPreferences(agentId).modelConfigOptionValues?.[modelId];
+    if (!saved) return;
+
+    await this.applyConfigOptionValues(
+      saved,
+      agentId,
+      sessionId,
+      isModelScopedConfigOption
+    );
   }
 
   public async handleModeChange(
@@ -2851,8 +3003,9 @@ export class ChatViewProvider
     agentId: string,
     sessionId: string
   ): Promise<void> {
-    const client = this.agentPool.getSessionClientSync(agentId, sessionId);
-    if (client) {
+    return this.runSessionConfigTask(sessionId, async () => {
+      const client = this.agentPool.getSessionClientSync(agentId, sessionId);
+      if (!client) return;
       try {
         await client.setMode(modeId, sessionId);
         await this.updateAgentPreference(agentId, (pref) => ({
@@ -2862,8 +3015,9 @@ export class ChatViewProvider
         this.sendSessionMetadata(agentId, sessionId);
       } catch (error) {
         console.error("[Chat] Failed to set mode:", error);
+        this.sendSessionMetadata(agentId, sessionId);
       }
-    }
+    });
   }
 
   public async handleModelChange(
@@ -2871,20 +3025,29 @@ export class ChatViewProvider
     agentId: string,
     sessionId: string
   ): Promise<void> {
-    const client = this.agentPool.getSessionClientSync(agentId, sessionId);
-    if (client) {
+    return this.runSessionConfigTask(sessionId, async () => {
+      const client = this.agentPool.getSessionClientSync(agentId, sessionId);
+      if (!client) return;
+
       try {
         await client.setModel(modelId, sessionId);
+        // Drain intermediate `config_option_update` notifications (agents send
+        // the target model's defaults while switching) so they cannot land
+        // after the restore below and overwrite it.
+        await this.sessionUpdateNotifier.waitForIdle();
         await this.updateAgentPreference(agentId, (pref) => ({
           ...pref,
           modelId,
         }));
         await this.restorePerModelConfigOptions(modelId, agentId, sessionId);
+        await this.sessionUpdateNotifier.waitForIdle();
         this.sendSessionMetadata(agentId, sessionId);
       } catch (error) {
         console.error("[Chat] Failed to set model:", error);
+        // Roll the webview's optimistic dropdown back to the backend state.
+        this.sendSessionMetadata(agentId, sessionId);
       }
-    }
+    });
   }
 
   public async handleConfigOptionChange(
@@ -2893,37 +3056,82 @@ export class ChatViewProvider
     agentId: string,
     sessionId: string
   ): Promise<void> {
-    const client = this.agentPool.getSessionClientSync(agentId, sessionId);
-    if (client) {
+    return this.runSessionConfigTask(sessionId, async () => {
+      const client = this.agentPool.getSessionClientSync(agentId, sessionId);
+      if (!client) return;
+
+      // Capture the classification before the RPC: the response may drop the
+      // option, but its scope must still be known for persisting the value.
+      const preScoped = this.getModelScopedConfigOptionIds(
+        agentId,
+        sessionId
+      ).has(configId);
+      const preHasModels = Boolean(
+        client.getSessionMetadata(sessionId)?.models
+      );
+
       try {
         await client.setConfigOption(configId, value, sessionId);
-        const thoughtLevelIds = this.getThoughtLevelConfigOptionIds(
+        await this.sessionUpdateNotifier.waitForIdle();
+
+        const postScoped = this.getModelScopedConfigOptionIds(
           agentId,
           sessionId
-        );
+        ).has(configId);
+        const isModelScoped = preScoped || postScoped;
+        const hasModels =
+          Boolean(client.getSessionMetadata(sessionId)?.models) || preHasModels;
+        const activeModelId = this.resolveSessionModelId(client, sessionId);
+
         await this.updateAgentPreference(agentId, (pref) => {
-          const updated: AgentPreference = {
+          if (isModelScoped) {
+            if (activeModelId) {
+              const modelValues = {
+                ...(pref.modelConfigOptionValues ?? {}),
+                [activeModelId]: {
+                  ...(pref.modelConfigOptionValues?.[activeModelId] ?? {}),
+                  [configId]: value,
+                },
+              };
+              // Drop any stale global key so it cannot leak to a session
+              // whose model has no saved value.
+              const nextConfigValues = { ...(pref.configOptionValues ?? {}) };
+              delete nextConfigValues[configId];
+              return {
+                ...pref,
+                configOptionValues: nextConfigValues,
+                modelConfigOptionValues: modelValues,
+              };
+            }
+            if (!hasModels) {
+              // Agent has no model concept: fall back to a global value.
+              return {
+                ...pref,
+                configOptionValues: {
+                  ...(pref.configOptionValues ?? {}),
+                  [configId]: value,
+                },
+              };
+            }
+            // Models exist but `currentModelId` is missing: persisting to the
+            // global map would leak this value to every model.
+            return pref;
+          }
+          return {
             ...pref,
             configOptionValues: {
-              ...pref.configOptionValues,
+              ...(pref.configOptionValues ?? {}),
               [configId]: value,
             },
           };
-          if (thoughtLevelIds.has(configId) && pref.modelId) {
-            const modelValues = { ...(updated.modelConfigOptionValues ?? {}) };
-            modelValues[pref.modelId] = {
-              ...(modelValues[pref.modelId] ?? {}),
-              [configId]: value,
-            };
-            updated.modelConfigOptionValues = modelValues;
-          }
-          return updated;
         });
         this.sendSessionMetadata(agentId, sessionId);
       } catch (error) {
         console.error("[Chat] Failed to set config option:", error);
+        // Roll the webview's optimistic dropdown back to the backend state.
+        this.sendSessionMetadata(agentId, sessionId);
       }
-    }
+    });
   }
 
   // -------------------------------------------------------------------
@@ -2957,35 +3165,49 @@ export class ChatViewProvider
     agentId: string,
     updater: (current: AgentPreference) => AgentPreference
   ): Promise<void> {
-    const all: AgentPreferences = {
-      ...((this.globalState.get<AgentPreferences>(
-        AGENT_PREFS_KEY
-      ) as AgentPreferences) || {}),
-    };
-    const canonicalId =
-      getAgent(agentId)?.id ?? resolveCanonicalAgentId(agentId);
-    let current = all[canonicalId];
-    if (!current) {
-      if (all[agentId]) {
-        current = all[agentId];
-      } else {
-        for (const [legacyId, targetCanonical] of Object.entries(
-          LEGACY_AGENT_ID_ALIASES
-        )) {
-          if (targetCanonical === canonicalId && all[legacyId]) {
-            current = all[legacyId];
-            break;
-          }
+    if (this.isDisposed) return;
+    return new Promise<void>((resolve, reject) => {
+      this.prefUpdateQueue.enqueue(async () => {
+        if (this.isDisposed) {
+          resolve();
+          return;
         }
-      }
-    }
-    all[canonicalId] = updater(
-      current || {
-        configOptionValues: {},
-        starredModels: [],
-      }
-    );
-    await this.globalState.update(AGENT_PREFS_KEY, all);
+        try {
+          const all: AgentPreferences = {
+            ...((this.globalState.get<AgentPreferences>(
+              AGENT_PREFS_KEY
+            ) as AgentPreferences) || {}),
+          };
+          const canonicalId =
+            getAgent(agentId)?.id ?? resolveCanonicalAgentId(agentId);
+          let current = all[canonicalId];
+          if (!current) {
+            if (all[agentId]) {
+              current = all[agentId];
+            } else {
+              for (const [legacyId, targetCanonical] of Object.entries(
+                LEGACY_AGENT_ID_ALIASES
+              )) {
+                if (targetCanonical === canonicalId && all[legacyId]) {
+                  current = all[legacyId];
+                  break;
+                }
+              }
+            }
+          }
+          all[canonicalId] = updater(
+            current || {
+              configOptionValues: {},
+              starredModels: [],
+            }
+          );
+          await this.globalState.update(AGENT_PREFS_KEY, all);
+          resolve();
+        } catch (error) {
+          reject(error);
+        }
+      });
+    });
   }
 
   private handleClearChat(): void {
